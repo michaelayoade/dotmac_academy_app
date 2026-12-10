@@ -529,14 +529,8 @@ async def _form_data(request: Request) -> FormData:
     return await request.form()
 
 
-@router.post("/activities/{activity_id}/submit", response_class=HTMLResponse)
-def submit(
-    activity_id: UUID,
-    request: Request,
-    person: AcademyCurrentAccount = Depends(require_web_user),
-    db: Session = Depends(get_db),
-    form: FormData = Depends(_form_data),  # last: auth resolves before the body is parsed
-):
+def _submit_guards(activity_id: UUID, request: Request, person: AcademyCurrentAccount, db: Session):
+    """Tenant, activity, course-open and pacing guards; they run before the form is read."""
     tenant = require_tenant(request)
     act = get_activity(db, tenant_id=tenant.id, activity_id=activity_id)
     if act is None:
@@ -545,6 +539,33 @@ def submit(
     require_activity_submittable(
         db, tenant_id=tenant.id, person_id=person.id, course_id=act.course_id, activity_id=act.id
     )
+    return tenant, act
+
+
+@router.post("/activities/{activity_id}/submit", response_class=HTMLResponse, name="submit")
+def submit_route(
+    activity_id: UUID,
+    request: Request,
+    person: AcademyCurrentAccount = Depends(require_web_user),
+    db: Session = Depends(get_db),
+    form: FormData = Depends(_form_data),  # last: auth resolves before the body is parsed
+):
+    """The registered route: a plain ``def`` so its DB work runs in the threadpool."""
+    tenant, act = _submit_guards(activity_id, request, person, db)
+    return _submit_graded(request, person, db, tenant, act, form)
+
+
+async def submit(activity_id: UUID, request: Request, person: AcademyCurrentAccount, db: Session):
+    """Direct-call contract kept for the behavioural qualification probes.
+
+    NOT registered on the router (``submit_route`` is); it keeps the original
+    signature and guard-then-form order. Do not add new callers.
+    """
+    tenant, act = _submit_guards(activity_id, request, person, db)
+    return _submit_graded(request, person, db, tenant, act, await request.form())
+
+
+def _submit_graded(request: Request, person: AcademyCurrentAccount, db: Session, tenant, act, form: FormData):
     # Random pool: grade exactly the subset this attempt was shown. Read
     # the attempt WITHOUT closing it: Learning grades against the open
     # attempt's bank-version pin, and closing first would hide that pin.

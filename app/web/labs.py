@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -804,14 +804,28 @@ def _console_index_gate(
     return _ConsoleGate(target)
 
 
+def _unsupplied() -> None:
+    """DB-free placeholder dependency: the gate dependency owns person/db in a request."""
+    return None
+
+
 @router.get("/labs/instances/{instance_id}/console/{node}")
 async def console(
     instance_id: UUID,
     node: str,
     request: Request,
-    gate: _ConsoleGate = Depends(_console_index_gate),
+    person: Any = Depends(_unsupplied),
+    db: Any = Depends(_unsupplied),
+    gate: Any = Depends(_console_index_gate),
 ) -> Response:
-    """Auth-gated reverse proxy to a lab node's web console (webfig/ttyd)."""
+    """Auth-gated reverse proxy to a lab node's web console (webfig/ttyd).
+
+    In a request the sync ``_console_index_gate`` dependency (threadpool) supplies
+    ``gate``; ``person``/``db`` are placeholders. A direct call with the original
+    ``(instance_id, node, request, person, db)`` arguments runs the same gate inline.
+    """
+    if not isinstance(gate, _ConsoleGate):
+        gate = _console_index_gate(instance_id, node, request, person, db)
     if gate.redirect is not None:
         return RedirectResponse(gate.redirect, status_code=308)
     target = gate.target
@@ -874,14 +888,20 @@ def _console_subpath_gate(
 async def console_subpath(
     instance_id: UUID,
     node: str,
+    subpath: str,
     request: Request,
-    gate: _ConsoleGate = Depends(_console_subpath_gate),
+    person: Any = Depends(_unsupplied),
+    db: Any = Depends(_unsupplied),
+    gate: Any = Depends(_console_subpath_gate),
 ) -> Response:
     """Auth-gated proxy for console sub-resources (ttyd assets/token, webfig).
 
     GET/HEAD/POST: RouterOS WebFig submits ``POST jsproxy``. The owner, tenant
-    and entitlement gate runs for every method before anything is proxied.
+    and entitlement gate runs for every method before anything is proxied. The gate
+    is injected in a request and run inline on a direct call (see ``console``).
     """
+    if not isinstance(gate, _ConsoleGate):
+        gate = _console_subpath_gate(instance_id, node, subpath, request, person, db)
     if gate.redirect is not None:
         return RedirectResponse(gate.redirect, status_code=308)
     return await _proxy_http(
