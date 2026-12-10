@@ -58,10 +58,9 @@ const tick = () => new Promise((r) => setImmediate(r));
   listeners['form:change']();
   flushTimers(800);
   out.afterFirst = fetches.length;
-  // 2. While it is pending: more changes, the heartbeat and pagehide must not start another.
+  // 2. While it is pending: more changes and the heartbeat must not start another.
   for (let i = 0; i < 3; i++) { listeners['form:change'](); flushTimers(800); }
   heartbeat.fn();
-  listeners['window:pagehide']();
   out.whilePending = fetches.length;
   // 3. When it settles, exactly one coalesced follow-up goes out, built from the latest form.
   fetches[0].resolve({});
@@ -81,6 +80,17 @@ const tick = () => new Promise((r) => setImmediate(r));
   await tick();
   listeners['form:change'](); flushTimers(800);
   out.afterFailure = fetches.length;
+  // 6. Tab close ALWAYS sends, even with a save in flight, and flushes a pending debounce.
+  listeners['form:change']();            // debounce timer now pending
+  const before = fetches.length;
+  listeners['window:pagehide']();
+  out.pagehideSends = fetches.length - before;
+  out.debounceCleared = ![...timers.values()].some((t) => !t.repeat && t.ms === 800);
+  listeners['form:change']();
+  flushTimers(800);                      // in flight from pagehide: change-save must not overlap
+  const mid = fetches.length;
+  listeners['window:pagehide']();        // second close event while one is in flight still sends
+  out.pagehideWhileInFlight = fetches.length - mid;
   process.stdout.write(JSON.stringify(out));
 })();
 """
@@ -99,6 +109,8 @@ def test_autosave_never_overlaps_and_coalesces_to_latest_answers():
     out = json.loads(result.stdout)
     assert out["afterFirst"] == 1
     assert out["whilePending"] == 1, "a save started while another was pending"
+    assert out["pagehideSends"] == 1 and out["debounceCleared"] is True, "close-time save must be sent"
+    assert out["pagehideWhileInFlight"] == 1, "close-time save must send even with a save in flight"
     assert out["afterSettle"] == 2, "pending changes must coalesce into exactly one follow-up"
     assert out["followUpIsNewerSnapshot"] is True
     assert out["heartbeatWhilePending"] == 2, "the heartbeat overlapped a pending save"

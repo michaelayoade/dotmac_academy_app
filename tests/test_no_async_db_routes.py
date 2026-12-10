@@ -20,8 +20,10 @@ import inspect
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, APIWebSocketRoute
 
-from app.api.deps import get_db
+from app.api.deps import get_db, get_platform_db
 from app.main import app
+
+_SYNC_SESSIONS = (get_db, get_platform_db)
 
 
 def _routes(routes):
@@ -44,8 +46,8 @@ def _violations(dependant: Dependant, where: str, seen: set[int]) -> list[str]:
         return found
     seen.add(id(dependant))
     call = dependant.call
-    if call is not None and _is_async(call) and any(sub.call is get_db for sub in dependant.dependencies):
-        found.append(f"{where}: async {getattr(call, '__qualname__', call)} depends on get_db")
+    if call is not None and _is_async(call) and any(sub.call in _SYNC_SESSIONS for sub in dependant.dependencies):
+        found.append(f"{where}: async {getattr(call, '__qualname__', call)} depends on a sync Session dependency")
     for sub in dependant.dependencies:
         found.extend(_violations(sub, where, seen))
     return found

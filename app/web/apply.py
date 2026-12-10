@@ -12,6 +12,7 @@ via the same cookie→header shim as login.
 from __future__ import annotations
 
 import html
+import logging
 from datetime import date
 from uuid import UUID
 
@@ -19,6 +20,7 @@ from dotmac_learning.participation_models import Cohort, CohortTrack, Track
 from fastapi import APIRouter, Depends, Form, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.datastructures import FormData
 
@@ -30,6 +32,8 @@ from app.services import erp_applicant_assessments as erp_registration
 from app.services.entrance_exam import academy_default_bank_id
 from app.services.exceptions import BadRequestError
 from app.web.templating import templates
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(dependencies=[Depends(require_tenant)])
 
@@ -311,10 +315,22 @@ def assessment_autosave(
     raw = str(form.get("token") or "")
     applicant = entrance_exam.applicant_for_token(db, tenant_id=tenant.id, raw=raw)
     if applicant is None or applicant.assessment_taken_at is not None or entrance_exam.past_deadline(applicant):
+        logger.info("assessment autosave ignored: unknown token, graded sitting or past deadline")
         return Response(status_code=204)
     questions = _exam_questions(db, tenant.id, applicant)
     answers = {q.ext_id: form.getlist(q.ext_id) for q in questions}
-    entrance_exam.autosave_answers(db, tenant_id=tenant.id, raw=raw, answers=answers)
+    try:
+        written = entrance_exam.autosave_answers(db, tenant_id=tenant.id, raw=raw, answers=answers)
+    except OperationalError as exc:
+        # lock_timeout (55P03) behind a concurrent submit: a failed autosave must
+        # never interrupt the sitting; the next change or heartbeat retries.
+        if getattr(exc.orig, "sqlstate", None) != "55P03" and getattr(exc.orig, "pgcode", None) != "55P03":
+            raise
+        db.rollback()
+        logger.warning("assessment autosave skipped: lock_not_available")
+        return Response(status_code=204)
+    if not written:
+        logger.info("assessment autosave matched no open sitting")
     return Response(status_code=204)
 
 

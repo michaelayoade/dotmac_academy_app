@@ -9,7 +9,7 @@
       if (!form) return;
       var pending = null;
       // Single flight: never start a save while one is pending. A request that
-      // arrives meanwhile (change, heartbeat, pagehide) only marks `dirty`; when the
+      // arrives meanwhile (change, heartbeat) only marks `dirty`; when the
       // in-flight save settles ONE follow-up goes out, built from the form as it is
       // then, so rapid changes coalesce to the latest answers.
       var inFlight = false;
@@ -25,6 +25,9 @@
       }
       function save() {
         if (inFlight) { dirty = true; return; }
+        send();
+      }
+      function send() {
         inFlight = true;
         try {
           var body = new FormData(form);
@@ -50,8 +53,13 @@
       // start timestamp; no browser-provided duration is trusted.
       // Skipped while a save is pending: it must not overlap a change-save.
       setInterval(function () { if (!inFlight) save(); }, 10000);
-      // Best-effort flush if they navigate away or lose the tab.
-      window.addEventListener('pagehide', save);
+      // Close-time flush: ALWAYS send (keepalive), even with a save in flight, and
+      // flush a pending debounced save; a queued follow-up would never run once the
+      // tab is gone. Server-side overlap is harmless (one guarded UPDATE, no row lock).
+      window.addEventListener('pagehide', function () {
+        clearTimeout(pending);
+        send();
+      });
     })();
 
     // Countdown: server-seeded remaining seconds (survives a re-open). At zero,

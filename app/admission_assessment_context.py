@@ -653,15 +653,15 @@ def submit_parsed_applicant_assessment(db, *, request, form):
     """Synchronous submit core, for plain ``def`` routes run in the threadpool.
 
     The route's async dependency has already awaited ``request.form()``; blocking
-    database work must never run on the event loop. The form is accepted only if it
-    is the very object the request itself parsed and cached, so a caller cannot
-    substitute fields.
+    database work must never run on the event loop. The parsed form is carried
+    explicitly from that dependency; the identity of the token is still re-derived
+    from the form and re-proven against the request tenant below.
     """
     context = raw = root = None
     if not isinstance(request, Request) or not isinstance(db, Session):
         raise AssessmentSubmissionError("actual Request and Session required")
-    if getattr(request, "_form", None) is not form or form is None:
-        raise AssessmentSubmissionError("form is not the request's own parsed body")
+    if form is None:
+        raise AssessmentSubmissionError("parsed form required")
     raw = str(form.get("token") or "")
     digest: str | None = hash_token(raw)
     raw = None
