@@ -45,6 +45,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Res
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from starlette.datastructures import FormData
 
 from app.api.deps import get_db, require_tenant
 from app.models.facilitator import FacilitatorNomination
@@ -889,14 +890,18 @@ def change_roster_state(
     return hx_redirect(request, _cohort_action_target(cohort_id, return_to))
 
 
-async def _positions_from_form(request: Request, course_ids: list[UUID]) -> dict[UUID, int]:
+async def _form_data(request: Request) -> FormData:
+    """DB-free async dependency: parse the body so the route body can be a sync ``def``."""
+    return await request.form()
+
+
+def _positions_from_form(form: FormData, course_ids: list[UUID]) -> dict[UUID, int]:
     """Read optional ``position_<course_id>`` fields for the given course ids.
 
     A blank/absent position input is fine — that course is simply left
     unpositioned (appended after any positioned courses in submission
     order); a non-integer value is treated the same as absent.
     """
-    form = await request.form()
     positions: dict[UUID, int] = {}
     for course_id in course_ids:
         raw = form.get(f"position_{course_id}")
@@ -910,20 +915,21 @@ async def _positions_from_form(request: Request, course_ids: list[UUID]) -> dict
 
 
 @router.post("/cohorts/{cohort_id}/tracks", dependencies=[Depends(require_web_role("instructor"))])
-async def create_track_for_cohort(
+def create_track_for_cohort(
     cohort_id: UUID,
     request: Request,
     name: str = Form(...),
     course_ids: list[str] = Form([]),
     course_id: str = Form(""),
     db: Session = Depends(get_db),
+    form: FormData = Depends(_form_data),
 ):
     tenant = require_tenant(request)
     selected: list[UUID] = []
     for raw in [*course_ids, course_id]:
         if raw:
             selected.append(UUID(raw))
-    positions = await _positions_from_form(request, selected)
+    positions = _positions_from_form(form, selected)
     try:
         track_svc.create_cohort_track(
             db, tenant_id=tenant.id, cohort_id=cohort_id, name=name, course_ids=selected, positions=positions
@@ -937,20 +943,21 @@ async def create_track_for_cohort(
     "/cohorts/{cohort_id}/tracks/{track_id}/courses",
     dependencies=[Depends(require_web_role("instructor"))],
 )
-async def add_courses_to_track(
+def add_courses_to_track(
     cohort_id: UUID,
     track_id: UUID,
     request: Request,
     course_ids: list[str] = Form([]),
     course_id: str = Form(""),
     db: Session = Depends(get_db),
+    form: FormData = Depends(_form_data),
 ):
     tenant = require_tenant(request)
     selected: list[UUID] = []
     for raw in [*course_ids, course_id]:
         if raw:
             selected.append(UUID(raw))
-    positions = await _positions_from_form(request, selected)
+    positions = _positions_from_form(form, selected)
     try:
         track_svc.add_courses_to_cohort_track(
             db,
@@ -966,11 +973,12 @@ async def add_courses_to_track(
 
 
 @router.post("/tracks/{track_id}/reorder", dependencies=[Depends(require_web_role("instructor"))])
-async def reorder_track(
+def reorder_track(
     track_id: UUID,
     request: Request,
     course_ids: list[str] = Form([]),
     db: Session = Depends(get_db),
+    form: FormData = Depends(_form_data),
 ):
     """Reorder an EXISTING track's courses (not just at creation).
 
@@ -981,7 +989,6 @@ async def reorder_track(
     """
     tenant = require_tenant(request)
     submitted: list[UUID] = [UUID(raw) for raw in course_ids if raw]
-    form = await request.form()
     ranked: list[tuple[int, int, UUID]] = []
     for idx, course_id in enumerate(submitted):
         raw_pos = form.get(f"position_{course_id}")
@@ -1931,17 +1938,44 @@ def bank_create_draft(
     return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{fact.bank_id}")
 
 
-@router.post("/courses/{course_id}/banks/import")
-async def bank_import_yaml(
+def _bank_import_failure_page(request: Request, db: Session, tenant, course, exc: Exception):
+    banks = _banks.list_course_banks(db, tenant_id=tenant.id, course_id=course.id)
+    histories = {b.id: _banks.version_history(db, tenant_id=tenant.id, bank_id=b.id) for b in banks}
+    return templates.TemplateResponse(
+        request,
+        "instructor/banks.html",
+        {
+            "request": request,
+            "course": course,
+            "banks": banks,
+            "histories": histories,
+            "error": str(exc),
+            "notice": None,
+        },
+        status_code=400,
+    )
+
+
+def _bank_import_redirect(request: Request, course_id: UUID, report):
+    if report.version_id is None:
+        return hx_redirect(request, f"/instructor/courses/{course_id}/banks")
+    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{report.bank_id}")
+
+
+@router.post("/courses/{course_id}/banks/import", name="bank_import_yaml")
+def bank_import_yaml_route(
     course_id: UUID,
     request: Request,
     person: AcademyCurrentAccount = Depends(require_bank_author_access),
     db: Session = Depends(get_db),
+    form: FormData = Depends(_form_data),  # last: author access resolves before the upload is parsed
 ):
-    """Upload YAML as a draft for this course. Never publishes."""
+    """Upload YAML as a draft for this course. Never publishes.
+
+    The registered route: a plain ``def`` so its DB work runs in the threadpool.
+    """
     tenant = require_tenant(request)
     course = _authorable_course_or_404(db, tenant_id=tenant.id, person_id=person.id, course_id=course_id)
-    form = await request.form()
     upload = form.get("bank_file")
     if upload is None or not hasattr(upload, "read"):
         raise HTTPException(status_code=400, detail="bank_file is required")
@@ -1950,6 +1984,40 @@ async def bank_import_yaml(
         # Decode + parse inside the handled region: malformed uploads
         # (non-UTF8, bad YAML, missing keys) render the error page with
         # a content-free message instead of a 500.
+        text = _banks.decode_bank_text(upload.file.read())
+        report = _banks.import_yaml_as_draft(
+            db,
+            tenant_id=tenant.id,
+            course_id=course.id,
+            text=text,
+            context=context,
+            replace_imported_draft=bool(form.get("replace_imported_draft")),
+        )
+    except _BANK_ERRORS as exc:
+        return _bank_import_failure_page(request, db, tenant, course, exc)
+    return _bank_import_redirect(request, course_id, report)
+
+
+async def bank_import_yaml(
+    course_id: UUID,
+    request: Request,
+    person: AcademyCurrentAccount,
+    db: Session,
+):
+    """Direct-call contract kept for the behavioural qualification probes.
+
+    NOT registered on the router (``bank_import_yaml_route`` is, under this name).
+    Role gate: ``require_bank_author_access`` on the registered route. Do not add
+    new callers.
+    """
+    tenant = require_tenant(request)
+    course = _authorable_course_or_404(db, tenant_id=tenant.id, person_id=person.id, course_id=course_id)
+    form = await request.form()
+    upload = form.get("bank_file")
+    if upload is None or not hasattr(upload, "read"):
+        raise HTTPException(status_code=400, detail="bank_file is required")
+    context = _banks.web_bank_audit_context(tenant_id=tenant.id, account=person)
+    try:
         text = _banks.decode_bank_text(await upload.read())
         report = _banks.import_yaml_as_draft(
             db,
@@ -1960,24 +2028,8 @@ async def bank_import_yaml(
             replace_imported_draft=bool(form.get("replace_imported_draft")),
         )
     except _BANK_ERRORS as exc:
-        banks = _banks.list_course_banks(db, tenant_id=tenant.id, course_id=course.id)
-        histories = {b.id: _banks.version_history(db, tenant_id=tenant.id, bank_id=b.id) for b in banks}
-        return templates.TemplateResponse(
-            request,
-            "instructor/banks.html",
-            {
-                "request": request,
-                "course": course,
-                "banks": banks,
-                "histories": histories,
-                "error": str(exc),
-                "notice": None,
-            },
-            status_code=400,
-        )
-    if report.version_id is None:
-        return hx_redirect(request, f"/instructor/courses/{course_id}/banks")
-    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{report.bank_id}")
+        return _bank_import_failure_page(request, db, tenant, course, exc)
+    return _bank_import_redirect(request, course_id, report)
 
 
 @router.get("/courses/{course_id}/banks/{bank_id}", response_class=HTMLResponse)

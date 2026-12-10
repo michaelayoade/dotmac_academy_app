@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Protocol
+from dataclasses import dataclass
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -768,15 +769,29 @@ def lab_operation_status(
     )
 
 
-@router.get("/labs/instances/{instance_id}/console/{node}")
-async def console(
+@dataclass(frozen=True)
+class _ConsoleGate:
+    """Outcome of the (blocking, DB-backed) console gate, resolved in the threadpool."""
+
+    target: str
+    redirect: str | None = None
+    safe: str = ""
+    webfig: bool = False
+
+
+def _console_index_gate(
     instance_id: UUID,
     node: str,
     request: Request,
     person: AcademyCurrentAccount = Depends(require_web_user),
     db: Session = Depends(get_db),
-) -> Response:
-    """Auth-gated reverse proxy to a lab node's web console (webfig/ttyd)."""
+) -> _ConsoleGate:
+    """Owner/tenant/entitlement gate for the console index.
+
+    A plain ``def`` dependency runs in the threadpool, so the async proxy handler
+    never touches the sync Session on the event loop (a blocked loop stalls every
+    request on the worker).
+    """
     tenant = require_tenant(request)
     target = _authorize_console(db, tenant, person, instance_id, node)
     require_console_principal(request, person, tenant.id)
@@ -785,7 +800,35 @@ async def console(
         # WebFig resolves relative URLs (jsproxy, ...) against the page URL, so
         # the page must live at ".../{node}/". Redirect the no-slash form.
         qs = f"?{request.url.query}" if request.url.query else ""
-        return RedirectResponse(f"{request.url.path}/{qs}", status_code=308)
+        return _ConsoleGate(target, redirect=f"{request.url.path}/{qs}")
+    return _ConsoleGate(target)
+
+
+def _unsupplied() -> None:
+    """DB-free placeholder dependency: the gate dependency owns person/db in a request."""
+    return None
+
+
+@router.get("/labs/instances/{instance_id}/console/{node}")
+async def console(
+    instance_id: UUID,
+    node: str,
+    request: Request,
+    person: Any = Depends(_unsupplied),
+    db: Any = Depends(_unsupplied),
+    gate: Any = Depends(_console_index_gate),
+) -> Response:
+    """Auth-gated reverse proxy to a lab node's web console (webfig/ttyd).
+
+    In a request the sync ``_console_index_gate`` dependency (threadpool) supplies
+    ``gate``; ``person``/``db`` are placeholders. A direct call with the original
+    ``(instance_id, node, request, person, db)`` arguments runs the same gate inline.
+    """
+    if not isinstance(gate, _ConsoleGate):
+        gate = _console_index_gate(instance_id, node, request, person, db)
+    if gate.redirect is not None:
+        return RedirectResponse(gate.redirect, status_code=308)
+    target = gate.target
     # ttyd is launched with `-b <base>` so it serves its index UNDER the base path
     # (root 404s); webfig serves at the mgmt root. Reuse _subpath_target("") to
     # land on the correct index for each.
@@ -811,20 +854,15 @@ def _subpath_target(target: str, instance_id: UUID, node: str, subpath: str) -> 
     return f"{base}/{subpath}"
 
 
-@router.api_route("/labs/instances/{instance_id}/console/{node}/{subpath:path}", methods=_CONSOLE_METHODS)
-async def console_subpath(
+def _console_subpath_gate(
     instance_id: UUID,
     node: str,
     subpath: str,
     request: Request,
     person: AcademyCurrentAccount = Depends(require_web_user),
     db: Session = Depends(get_db),
-) -> Response:
-    """Auth-gated proxy for console sub-resources (ttyd assets/token, webfig).
-
-    GET/HEAD/POST: RouterOS WebFig submits ``POST jsproxy``. The owner, tenant
-    and entitlement gate runs for every method before anything is proxied.
-    """
+) -> _ConsoleGate:
+    """Owner/tenant/entitlement gate for console sub-resources (sync: blocking DB work)."""
     tenant = require_tenant(request)
     target = _authorize_console(db, tenant, person, instance_id, node)
     safe = safe_subpath(subpath)
@@ -833,20 +871,43 @@ async def console_subpath(
         # The upstream document's relative scripts/styles require its slash.
         # The owner/tenant/entitlement gate above applies to this redirect too.
         query = f"?{request.url.query}" if request.url.query else ""
-        return RedirectResponse(f"{request.url.path}/{query}", status_code=308)
+        return _ConsoleGate(target, redirect=f"{request.url.path}/{query}", safe=safe, webfig=webfig)
     if request.method == "GET" and not safe and not webfig:
         require_console_principal(request, person, tenant.id)
         qs = f"?{request.url.query}" if request.url.query else ""
-        return RedirectResponse(f"{request.url.path.rstrip('/')}{qs}", status_code=308)
+        return _ConsoleGate(target, redirect=f"{request.url.path.rstrip('/')}{qs}", safe=safe, webfig=webfig)
     if request.method == "GET" and not safe:
         _note_console_use(db, tenant, instance_id)  # trailing-slash index is an opening
     # No heartbeat for non-index sub-resources: they are assets, tokens and
     # WebFig polling, not user action, so an idle open page must not keep a lab
     # alive. Typing is counted on the ttyd websocket; opening a console above.
+    return _ConsoleGate(target, safe=safe, webfig=webfig)
+
+
+@router.api_route("/labs/instances/{instance_id}/console/{node}/{subpath:path}", methods=_CONSOLE_METHODS)
+async def console_subpath(
+    instance_id: UUID,
+    node: str,
+    subpath: str,
+    request: Request,
+    person: Any = Depends(_unsupplied),
+    db: Any = Depends(_unsupplied),
+    gate: Any = Depends(_console_subpath_gate),
+) -> Response:
+    """Auth-gated proxy for console sub-resources (ttyd assets/token, webfig).
+
+    GET/HEAD/POST: RouterOS WebFig submits ``POST jsproxy``. The owner, tenant
+    and entitlement gate runs for every method before anything is proxied. The gate
+    is injected in a request and run inline on a direct call (see ``console``).
+    """
+    if not isinstance(gate, _ConsoleGate):
+        gate = _console_subpath_gate(instance_id, node, subpath, request, person, db)
+    if gate.redirect is not None:
+        return RedirectResponse(gate.redirect, status_code=308)
     return await _proxy_http(
         request,
-        _subpath_target(target, instance_id, node, safe),
-        webfig=webfig,
+        _subpath_target(gate.target, instance_id, node, gate.safe),
+        webfig=gate.webfig,
     )
 
 
