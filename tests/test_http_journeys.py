@@ -204,11 +204,15 @@ setup = emailed_link("enrollment_welcome", "/accept-invite", email)
 invite = parse_qs(urlsplit(setup).query)["token"][0]
 csrf_get(setup)
 invalid = post("/accept-invite", {"token": "invalid-token", "password": "student-password9"}, htmx=True)
-assert invalid.status_code == 400 and "Account was not activated" in invalid.text
+assert invalid.status_code == 200 and "Account was not activated" in invalid.text
+assert invalid.headers["HX-Reselect"] == invalid.headers["HX-Retarget"] == "#accept-card"
+assert 'id="accept-card"' in invalid.text
 activated = post("/accept-invite", {"token": invite, "password": "student-password9"}, htmx=True)
 assert activated.status_code == 200 and "Account activated" in activated.text
 reused = post("/accept-invite", {"token": invite, "password": "replacement-password9"}, htmx=True)
-assert reused.status_code == 400 and "Account was not activated" in reused.text
+assert reused.status_code == 200 and "Account was not activated" in reused.text
+assert reused.headers["HX-Reselect"] == reused.headers["HX-Retarget"] == "#accept-card"
+assert 'id="accept-card"' in reused.text
 login(email, "student-password9")
 assert csrf_get("/account").status_code == 200
 # Repeated completion cannot duplicate membership, identity, or welcome delivery.
@@ -266,13 +270,17 @@ reset = emailed_link("password_reset", "/reset", email)
 token = parse_qs(urlsplit(reset).query)["token"][0]
 csrf_get(reset)
 bad = post("/reset", {"token": "invalid-token", "password": "changed-password9"}, htmx=True)
-assert bad.status_code == 400 and "Password was not changed" in bad.text
+assert bad.status_code == 200 and "Password was not changed" in bad.text
+assert bad.headers["HX-Reselect"] == bad.headers["HX-Retarget"] == "#reset-card"
+assert 'id="reset-card"' in bad.text
 changed = post("/reset", {"token": token, "password": "changed-password9"}, htmx=True)
 assert changed.status_code == 200 and "Password updated" in changed.text
 spent = rows(AccountToken, kind="password_reset")
 assert len(spent) == 1 and spent[0].used_at is not None
 again = post("/reset", {"token": token, "password": "another-password9"}, htmx=True)
-assert again.status_code == 400 and "Password was not changed" in again.text
+assert again.status_code == 200 and "Password was not changed" in again.text
+assert again.headers["HX-Reselect"] == again.headers["HX-Retarget"] == "#reset-card"
+assert 'id="reset-card"' in again.text
 csrf_get("/login")
 old = post("/login", {"email": email, "password": "chosen-password9"})
 assert old.status_code == 401 and not client.cookies.get("session")
@@ -302,6 +310,96 @@ def test_forgot_privacy_reset_token_spend_and_subsequent_login(current_account):
     grant_std(a.admin, tenant_id=a.tid, party_id=a.pid)
     a.admin.commit()
     _run(a, _RESET)
+
+
+_REMINDER_REFUSAL = r"""
+from unittest.mock import patch
+
+from app.models.reminder import ReminderLog
+
+login(os.environ["JOURNEY_EMAIL"], "chosen-password9")
+# Refresh the session-bound CSRF cookie before taking the product snapshots.
+missing_csrf = os.environ["JOURNEY_MISSING_CSRF"] == "true"
+# The CSRF case first proves this admin can reach the reminder history.
+csrf_get("/admin/reminders" if missing_csrf else "/account")
+log_id = UUID(os.environ["JOURNEY_REMINDER"])
+path = f"/admin/reminders/{log_id}/resend"
+
+def snapshot(model):
+    with inspect_db() as db:
+        return [dict(row) for row in db.execute(
+            select(model.__table__).where(model.tenant_id == tid).order_by(model.id)
+        ).mappings()]
+
+before_logs = snapshot(ReminderLog)
+before_outbox = snapshot(EmailOutbox)
+before_audits = rows(AuditEvent, action="reminder.resend")
+assert len(before_logs) == len(before_outbox) == 1
+assert before_logs[0]["id"] == log_id
+assert before_logs[0]["outbox_key"] == before_outbox[0]["idempotency_key"]
+assert before_audits == []
+# Guard the worker and transport seams without replacing any request security.
+with patch("app.services.email_outbox.deliver_pending") as worker, \
+     patch("app.services.email_outbox.send_email_detailed") as outbox_provider, \
+     patch("app.services.email.send_email_detailed") as provider, \
+     patch("smtplib.SMTP") as smtp:
+    if missing_csrf:
+        denied = client.post(path, data={}, headers={"Origin": origin})
+    else:
+        denied = post(path)
+    assert denied.status_code == 403, (denied.status_code, denied.text)
+    worker.assert_not_called()
+    outbox_provider.assert_not_called()
+    provider.assert_not_called()
+    smtp.assert_not_called()
+assert snapshot(ReminderLog) == before_logs
+assert snapshot(EmailOutbox) == before_outbox
+# A security refusal audit may be legitimate; a product resend audit is not.
+assert rows(AuditEvent, action="reminder.resend") == []
+"""
+
+
+def _reminder_refusal(a, *, role, missing_csrf):
+    from datetime import UTC, datetime
+
+    from app.models.email_outbox import EmailOutbox
+    from app.models.reminder import ReminderLog
+
+    grant_std(a.admin, tenant_id=a.tid, party_id=a.pid, role=role)
+    key = f"reminder:http-refusal:{uuid4()}"
+    log = ReminderLog(
+        tenant_id=a.tid,
+        person_id=a.pid,
+        event_kind="graded",
+        occurrence_key=f"http-refusal:{uuid4()}",
+        title="HTTP refusal reminder",
+        link="/progress",
+        status="sent",
+        sent_at=datetime.now(UTC),
+        outbox_key=key,
+    )
+    outbox = EmailOutbox(
+        tenant_id=a.tid,
+        idempotency_key=key,
+        kind="reminder_graded",
+        recipient=a.email,
+        subject="HTTP refusal reminder",
+        html_body="<p>Existing reminder</p>",
+        status="failed",
+        attempts=8,
+        last_error="fixture_failure",
+    )
+    a.admin.add_all([log, outbox])
+    a.admin.commit()
+    _run(a, _REMINDER_REFUSAL, JOURNEY_REMINDER=log.id, JOURNEY_MISSING_CSRF=str(missing_csrf).lower())
+
+
+def test_admin_reminder_resend_missing_csrf_preserves_product_state(current_account):
+    _reminder_refusal(current_account, role="admin", missing_csrf=True)
+
+
+def test_student_reminder_resend_valid_csrf_preserves_product_state(current_account):
+    _reminder_refusal(current_account, role="student", missing_csrf=False)
 
 
 _LABS = r"""
@@ -428,3 +526,66 @@ def test_lab_launch_poll_check_reset_queue_and_foreign_owner_refusal(current_acc
     a.admin.add(foreign)
     a.admin.commit()
     _run(a, _LABS, JOURNEY_ACTIVITY=activity.id, JOURNEY_FOREIGN_INSTANCE=foreign.id, JOURNEY_PERSON=a.pid)
+
+
+_PUBLIC_TRAINING = r"""
+from xml.etree.ElementTree import fromstring
+from app.models.course import Course
+
+catalogue = client.get("/courses")
+assert catalogue.status_code == 200
+assert 'href="/training/network-support"' in catalogue.text
+assert '/training/sales-essentials' not in catalogue.text
+assert '/training/noc-operations' not in catalogue.text
+page = client.get("/training/network-support")
+assert page.status_code == 200
+assert 'https://academy.dotmac.io/training/network-support' in page.text
+assert 'Apply for technical training' in page.text
+for slug in ('sales-essentials', 'noc-operations', 'unknown-course'):
+    assert client.get('/training/' + slug).status_code == 404
+# The public overview must not expose the private student course route.
+private = client.get('/courses/' + os.environ['JOURNEY_PUBLIC_SLUG'])
+assert private.status_code in (302, 303, 401, 403)
+
+def sitemap_urls():
+    response = client.get('/sitemap.xml')
+    assert response.status_code == 200
+    return [node.text for node in fromstring(response.content).iter('{http://www.sitemaps.org/schemas/sitemap/0.9}loc')]
+
+urls = sitemap_urls()
+assert len(urls) == len(set(urls))
+assert 'https://academy.dotmac.io/training/network-support' in urls
+assert 'https://academy.dotmac.io/training/sales-essentials' not in urls
+assert 'https://academy.dotmac.io/training/noc-operations' not in urls
+# This write is test fixture control through the isolated administrator DB.
+with inspect_db() as db:
+    course = db.get(Course, UUID(os.environ['JOURNEY_PUBLIC_COURSE']))
+    course.listed = False
+assert client.get('/training/network-support').status_code == 404
+assert 'https://academy.dotmac.io/training/network-support' not in sitemap_urls()
+"""
+
+
+def test_public_training_pages_follow_listed_published_courses_and_preserve_private_access(current_account):
+    from app.models.course import Course
+
+    a = current_account
+    courses = [
+        Course(
+            tenant_id=a.tid,
+            slug=uuid4().hex,
+            title=title,
+            discipline="management" if title == "Sales Essentials" else "networking",
+            source_ref="hosted-public-training-fixture",
+            status=status,
+            listed=listed,
+        )
+        for title, status, listed in (
+            ("Network Support", "published", True),
+            ("Sales Essentials", "draft", True),
+            ("NOC Operations", "published", False),
+        )
+    ]
+    a.admin.add_all(courses)
+    a.admin.commit()
+    _run(a, _PUBLIC_TRAINING, JOURNEY_PUBLIC_SLUG=courses[0].slug, JOURNEY_PUBLIC_COURSE=courses[0].id)
