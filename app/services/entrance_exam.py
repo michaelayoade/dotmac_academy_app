@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import secrets
 from datetime import UTC, datetime
-from typing import cast
+from typing import Any, cast
 from urllib.parse import quote
 from uuid import UUID
 
 import dotmac_learning as learning
 from dotmac_learning.participation_models import Cohort
-from sqlalchemy import select
+from sqlalchemy import CursorResult, Integer, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.admissions import Applicant
@@ -395,6 +395,40 @@ def save_answers(db: Session, *, applicant: Applicant, answers: dict) -> None:
         return
     applicant.assessment_answers = {k: v for k, v in (answers or {}).items() if v}
     db.flush()
+
+
+def autosave_answers(db: Session, *, tenant_id: UUID, raw: str, answers: dict) -> bool:
+    """Autosave answers and the server-derived elapsed snapshot in ONE guarded UPDATE.
+
+    Deliberately takes no ``SELECT ... FOR UPDATE``: overlapping saves for the same
+    applicant must not queue behind one another. The WHERE clause is re-evaluated by
+    Postgres (READ COMMITTED) after any row-lock wait, so a save can never overwrite
+    a graded sitting or land after the deadline. Last write wins. Elapsed time comes
+    from the server start stamp, never from the browser. Returns True if a row was
+    written.
+    """
+    if not raw:
+        return False
+    now = func.now()
+    server_elapsed = func.coalesce(
+        func.floor(func.extract("epoch", now - Applicant.assessment_started_at)).cast(Integer), 0
+    )
+    stmt = (
+        update(Applicant)
+        .where(Applicant.tenant_id == tenant_id)
+        .where(Applicant.assessment_token_hash == hash_token(raw))
+        .where(Applicant.assessment_taken_at.is_(None))
+        .where(or_(Applicant.assessment_deadline.is_(None), Applicant.assessment_deadline > now))
+        .values(
+            assessment_answers={k: v for k, v in (answers or {}).items() if v},
+            assessment_elapsed_seconds=func.greatest(
+                func.coalesce(Applicant.assessment_elapsed_seconds, 0), server_elapsed
+            ),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    result = cast("CursorResult[Any]", db.execute(stmt))
+    return bool(result.rowcount)
 
 
 def reset_exam(db: Session, *, applicant: Applicant) -> str:

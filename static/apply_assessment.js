@@ -8,22 +8,39 @@
       var form = document.querySelector('#exam-result form');
       if (!form) return;
       var pending = null;
+      // Single flight: never start a save while one is pending. A request that
+      // arrives meanwhile (change, heartbeat, pagehide) only marks `dirty`; when the
+      // in-flight save settles ONE follow-up goes out, built from the form as it is
+      // then, so rapid changes coalesce to the latest answers.
+      var inFlight = false;
+      var dirty = false;
+      function settle() {
+        inFlight = false;
+        if (dirty) { dirty = false; save(); }
+      }
       function csrfToken() {
         var m = document.cookie.match(/(?:^|;\s*)__Host-csrf_token=([^;]+)/);
         if (!m) { m = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/); }
         return m ? m[1] : null;
       }
       function save() {
+        if (inFlight) { dirty = true; return; }
+        inFlight = true;
         try {
           var body = new FormData(form);
           var token = csrfToken();
+          var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          // A hung request must not wedge saving forever.
+          var guard = setTimeout(function () { if (ctl) ctl.abort(); }, 15000);
           fetch('/apply/assessment/save', {
             method: 'POST',
             body: body,
             headers: token ? { 'x-csrf-token': token } : {},
+            signal: ctl ? ctl.signal : undefined,
             keepalive: true          // still sent if the tab is closing
-          }).catch(function () { /* offline — the next change retries */ });
-        } catch (e) { /* never block the candidate */ }
+          }).catch(function () { /* offline — the next change retries */ })
+            .then(function () { clearTimeout(guard); settle(); });
+        } catch (e) { inFlight = false; /* never block the candidate */ }
       }
       form.addEventListener('change', function () {
         clearTimeout(pending);
@@ -31,7 +48,8 @@
       });
       // Heartbeat while connected. The server derives elapsed time from its own
       // start timestamp; no browser-provided duration is trusted.
-      setInterval(save, 10000);
+      // Skipped while a save is pending: it must not overlap a change-save.
+      setInterval(function () { if (!inFlight) save(); }, 10000);
       // Best-effort flush if they navigate away or lose the tab.
       window.addEventListener('pagehide', save);
     })();

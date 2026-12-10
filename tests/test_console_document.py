@@ -158,6 +158,17 @@ def test_current_account_matches_facet_party_and_tenant(mismatch):
         document.require_console_principal(request, person, tenant)
 
 
+async def _console(instance_id, node, request, person, db):
+    """Run the sync gate dependency (threadpool in production), then the async handler."""
+    gate = labs._console_index_gate(instance_id, node, request, person, db)
+    return await labs.console(instance_id, node, request, gate)
+
+
+async def _console_subpath(instance_id, node, subpath, request, person, db):
+    gate = labs._console_subpath_gate(instance_id, node, subpath, request, person, db)
+    return await labs.console_subpath(instance_id, node, request, gate)
+
+
 @pytest.mark.asyncio
 async def test_ttyd_slash_redirect_authorizes_before_use_and_preserves_query(monkeypatch):
     tenant = SimpleNamespace(id=uuid4())
@@ -176,7 +187,7 @@ async def test_ttyd_slash_redirect_authorizes_before_use_and_preserves_query(mon
     monkeypatch.setattr(labs, "_authorize_console", authorize)
     monkeypatch.setattr(labs, "_note_console_use", lambda *args: pytest.fail("redirect must not record use"))
     monkeypatch.setattr(labs, "_proxy_http", lambda *args, **kwargs: pytest.fail("redirect must not proxy"))
-    response = await labs.console_subpath(uuid4(), "linux", "", request, person, object())
+    response = await _console_subpath(uuid4(), "linux", "", request, person, object())
     assert response.status_code == 308 and calls == ["authorize"]
     assert response.headers["location"] == "/labs/instances/test/console/linux?a=1&a=2"
 
@@ -190,7 +201,7 @@ async def test_slash_redirect_cannot_bypass_authorization(monkeypatch):
 
     monkeypatch.setattr(labs, "_authorize_console", deny)
     with pytest.raises(HTTPException) as error:
-        await labs.console_subpath(uuid4(), "linux", "", request_for(), object(), object())
+        await _console_subpath(uuid4(), "linux", "", request_for(), object(), object())
     assert error.value.status_code == 404
 
 
@@ -232,7 +243,7 @@ async def test_no_slash_webfig_redirects_without_proxy_or_document_grant(monkeyp
     monkeypatch.setattr(labs, "_authorize_console", lambda *args: "http://192.0.2.1/")
     monkeypatch.setattr(labs, "_note_console_use", lambda *args: None)
     monkeypatch.setattr(labs, "_proxy_http", lambda *args, **kwargs: pytest.fail("WebFig must redirect"))
-    response = await labs.console(uuid4(), "router", request, person, object())
+    response = await _console(uuid4(), "router", request, person, object())
     assert response.status_code == 308
     assert response.headers["location"] == "/labs/instances/test/console/linux/?a=1&a=2"
 
@@ -258,7 +269,7 @@ async def test_no_slash_ttyd_opens_once_and_requires_review(monkeypatch):
         return SimpleNamespace(status_code=200)
 
     monkeypatch.setattr(labs, "_proxy_http", proxy)
-    response = await labs.console(instance, "linux", request, person, object())
+    response = await _console(instance, "linux", request, person, object())
     assert response.status_code == 200 and calls == ["use", "proxy"]
 
 

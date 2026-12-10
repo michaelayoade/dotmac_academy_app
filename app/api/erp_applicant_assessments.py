@@ -66,6 +66,11 @@ def _error(status_code: int, code: str, message: str) -> JSONResponse:
     )
 
 
+async def _raw_body(request: Request) -> bytes:
+    """DB-free async dependency: read the signed body so the route body can be sync."""
+    return await request.body()
+
+
 @router.post(
     "/applicant-assessments",
     response_model=ApplicantAssessmentRegistrationResponse,
@@ -77,12 +82,12 @@ def _error(status_code: int, code: str, message: str) -> JSONResponse:
         503: {"description": "Integration not configured"},
     },
 )
-async def register_applicant_assessment(
+def register_applicant_assessment(
     request: Request,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
+    body: bytes = Depends(_raw_body),
 ):
-    body = await request.body()
     try:
         verify_request(
             body=body,

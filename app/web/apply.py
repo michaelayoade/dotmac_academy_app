@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, Form, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.datastructures import FormData
 
 from app.api.deps import get_db, require_tenant
 from app.models.admissions import Applicant
@@ -281,37 +282,53 @@ def assessment_start(request: Request, token: str = Form(...), db: Session = Dep
     return RedirectResponse(url, status_code=303)
 
 
+async def _parsed_form(request: Request) -> FormData:
+    """Parse the body on the event loop; the route body then runs in the threadpool.
+
+    The assessment routes below are plain ``def`` so their blocking SQLAlchemy
+    calls never run on the event loop (see
+    tests/architecture/test_no_async_db_routes.py). Only this DB-free dependency awaits.
+    """
+    return await request.form()
+
+
 @router.post("/apply/assessment/save")
-async def assessment_autosave(request: Request, db: Session = Depends(get_db)):
+def assessment_autosave(
+    request: Request,
+    form: FormData = Depends(_parsed_form),
+    db: Session = Depends(get_db),
+):
     """Autosave in-progress answers (fire-and-forget from the exam page).
 
     This is what makes a dropped connection survivable: without it the candidate
     loses every answer while the clock keeps running. Always 204 — a failed
     autosave must never interrupt the sitting.
+
+    No row lock: a single guarded UPDATE (see ``entrance_exam.autosave_answers``)
+    so overlapping saves for one applicant never queue behind each other.
     """
     tenant = require_tenant(request)
-    form = await request.form()
-    applicant = entrance_exam.applicant_for_token(
-        db,
-        tenant_id=tenant.id,
-        raw=str(form.get("token") or ""),
-        lock=True,
-    )
+    raw = str(form.get("token") or "")
+    applicant = entrance_exam.applicant_for_token(db, tenant_id=tenant.id, raw=raw)
     if applicant is None or applicant.assessment_taken_at is not None or entrance_exam.past_deadline(applicant):
         return Response(status_code=204)
     questions = _exam_questions(db, tenant.id, applicant)
     answers = {q.ext_id: form.getlist(q.ext_id) for q in questions}
-    entrance_exam.record_elapsed(db, applicant=applicant)
-    entrance_exam.save_answers(db, applicant=applicant, answers=answers)
+    entrance_exam.autosave_answers(db, tenant_id=tenant.id, raw=raw, answers=answers)
     return Response(status_code=204)
 
 
 @router.post("/apply/assessment", response_class=HTMLResponse)
-async def assessment_submit(request: Request, token: str = Form(...), db: Session = Depends(get_db)):
-    from app.admission_assessment_context import AssessmentGradeRejected, submit_applicant_assessment
+def assessment_submit(
+    request: Request,
+    token: str = Form(...),
+    form: FormData = Depends(_parsed_form),
+    db: Session = Depends(get_db),
+):
+    from app.admission_assessment_context import AssessmentGradeRejected, submit_parsed_applicant_assessment
 
     try:
-        submission = await submit_applicant_assessment(db, request=request)
+        submission = submit_parsed_applicant_assessment(db, request=request, form=form)
     except AssessmentGradeRejected:
         return HTMLResponse(
             _RESULT.format(title="Could not submit", body="Something went wrong recording your assessment.")

@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import JsonValue
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from starlette.datastructures import FormData
 
 from app.api.deps import get_db, require_tenant
 from app.services import announcements as ann_svc
@@ -523,12 +524,18 @@ def activity(
     )
 
 
+async def _form_data(request: Request) -> FormData:
+    """DB-free async dependency: parse the body so the route body can be a sync ``def``."""
+    return await request.form()
+
+
 @router.post("/activities/{activity_id}/submit", response_class=HTMLResponse)
-async def submit(
+def submit(
     activity_id: UUID,
     request: Request,
     person: AcademyCurrentAccount = Depends(require_web_user),
     db: Session = Depends(get_db),
+    form: FormData = Depends(_form_data),  # last: auth resolves before the body is parsed
 ):
     tenant = require_tenant(request)
     act = get_activity(db, tenant_id=tenant.id, activity_id=activity_id)
@@ -538,7 +545,6 @@ async def submit(
     require_activity_submittable(
         db, tenant_id=tenant.id, person_id=person.id, course_id=act.course_id, activity_id=act.id
     )
-    form = await request.form()
     # Random pool: grade exactly the subset this attempt was shown. Read
     # the attempt WITHOUT closing it: Learning grades against the open
     # attempt's bank-version pin, and closing first would hide that pin.

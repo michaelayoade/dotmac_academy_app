@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.datastructures import FormData
 
 from app.api.deps import get_db, require_tenant
 from app.models.reminder import EVENT_KINDS
@@ -173,20 +174,25 @@ def notifications_form(
     )
 
 
+async def _form_data(request: Request) -> FormData:
+    """DB-free async dependency: parse the body so the route body can be a sync ``def``."""
+    return await request.form()
+
+
 @router.post("/account/reminders", response_class=HTMLResponse)
-async def reminders_save(
+def reminders_save(
     request: Request,
     person: AcademyCurrentAccount = Depends(require_web_user),
     db: Session = Depends(get_db),
+    form: FormData = Depends(_form_data),  # last: auth resolves before the body is parsed
 ):
     """Persist reminder frequency, quiet hours, and per-event opt-outs.
 
     Opt-out checkboxes arrive as ``optout_<kind>`` fields; checked means the
-    person does NOT want that event kind. Async so the dynamic checkbox names
-    can be read from the form body directly.
+    person does NOT want that event kind. The dynamic checkbox names are read
+    from the pre-parsed form body (async dependency; the route itself is sync).
     """
     tenant = require_tenant(request)
-    form = await request.form()
     optouts = [k for k in EVENT_KINDS if form.get(f"optout_{k}")]
 
     def _hour(raw: object) -> int | None:
