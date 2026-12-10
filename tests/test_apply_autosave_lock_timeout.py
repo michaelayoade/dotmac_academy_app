@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -35,13 +34,15 @@ def _operational_error(sqlstate):
     return OperationalError("UPDATE applicants", {}, orig)  # type: ignore[arg-type]
 
 
-def test_lock_not_available_returns_204_rolls_back_and_logs(monkeypatch, caplog):
+def test_lock_not_available_returns_204_rolls_back_and_logs(monkeypatch):
     db, call = _call(monkeypatch, _operational_error("55P03"))
-    with caplog.at_level(logging.WARNING, logger=apply_web.logger.name):
-        response = call()
+    log = MagicMock()
+    # The app's logging setup may detach handlers, so assert on the logger call itself.
+    monkeypatch.setattr(apply_web, "logger", log)
+    response = call()
     assert response.status_code == 204
     db.rollback.assert_called_once()
-    assert any("lock_not_available" in record.getMessage() for record in caplog.records)
+    assert "lock_not_available" in log.warning.call_args.args[0]
 
 
 def test_other_operational_errors_still_raise(monkeypatch):
