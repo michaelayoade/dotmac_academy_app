@@ -36,18 +36,23 @@ PROD_ENV = {
 
 ROUTES = """
 import json
+
 from app.main import app
 
-rows = []
-for r in app.routes:
-    kind = type(r).__name__
-    path = getattr(r, "path", "")
-    if kind == "Mount":
-        rows.append([kind, path, [], getattr(r, "name", "") or ""])
-    else:
-        rows.append([kind, path, sorted(getattr(r, "methods", None) or []), ""])
-rows.sort(key=lambda x: (x[1], x[0], x[2]))
-print("ROUTES-JSON" + json.dumps(rows))
+
+def rows(routes):
+    # FastAPI 0.140 nests endpoints inside _IncludedRouter rows with an empty path: walk the effective routes.
+    for r in routes:
+        if hasattr(r, "effective_route_contexts"):
+            for c in r.effective_route_contexts():
+                yield [type(c.original_route).__name__, c.path or getattr(c.original_route, "path", ""),
+                       sorted(c.methods or []), c.name or ""]
+        else:
+            yield [type(r).__name__, getattr(r, "path", ""), sorted(getattr(r, "methods", None) or []), getattr(r, "name", "") or ""]
+
+
+out = sorted(rows(app.routes), key=lambda x: (x[1], x[0], x[2], x[3]))
+print("ROUTES-JSON" + json.dumps(out))
 """
 
 NO_SELECTION = """
@@ -85,6 +90,10 @@ def test_production_mode_boots_and_route_table_equals_deployed_snapshot():
     line = next(ln for ln in result.stdout.splitlines() if ln.startswith("ROUTES-JSON"))
     got = json.loads(line[len("ROUTES-JSON") :])
     want = json.loads(SNAPSHOT.read_text())
+    # The snapshot must hold real (method, path) endpoints, never only router wrappers (it once did).
+    assert len(want) >= 150 and sum(1 for r in want if r[0] == "APIRoute" and r[1] and r[2]) >= 150
+    assert any(r[2] == ["POST"] and r[1] == "/auth/login" for r in want)
+    assert any(r[0] == "APIWebSocketRoute" for r in want) and any(r[0] == "Mount" and r[1] == "/static" for r in want)
     assert got == want
 
 
