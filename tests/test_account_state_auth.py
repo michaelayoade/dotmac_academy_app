@@ -22,7 +22,7 @@ from tests.issue2_wave3_support import current_account, make_client, tenant_b
 
 assert current_account and tenant_b
 
-PASSWORD = "chosen-password9"  # noqa: S105 - test credential created by the fixture
+PASSWORD = "chosen-password9"
 
 
 def _set_state(a, state: str, *, on: bool) -> None:
