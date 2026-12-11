@@ -20,7 +20,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
-from dotmac_kernel import ProductAssemblySpec, ProductSecurityPolicy
+from dotmac_kernel import SELECT_ALL, ProductAssemblySpec, ProductSecurityPolicy
 from dotmac_kernel.api_documentation import environment_api_documentation_policy
 from dotmac_kernel.permission_provisioning import RoleDefinition, RoleGrant, RoleGrantProfile
 from dotmac_kernel.web_deps import TENANT_COOKIE_AUTHENTICATION
@@ -182,6 +182,9 @@ assembly = ProductAssemblySpec(
     tenancy="single",
     platform_surface_enabled=False,
     web_enabled=settings.web_enabled,
+    # Explicit "everything the installed modules mount" (today's behaviour). Kernel a111 refuses a
+    # production boot when this is None; CI runs in dev mode, so tests/test_production_boot.py guards it.
+    surface_selection=SELECT_ALL,
     ui_contract_version=UI_CONTRACT_VERSION,
     web_facets=(
         WebFacetMount(

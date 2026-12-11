@@ -1,0 +1,167 @@
+{
+ "purpose": "Exact expected statement set of `alembic upgrade 0031_rate_limit_buckets:0036_typed_claim_grant --sql` (kernel 0.1.0a111, Academy composition)",
+ "plan_ref": "ACADEMY-A111-PLAN-20261211.md sha 5c424a53",
+ "generation": {
+  "argv": [
+   "alembic",
+   "-c",
+   "alembic.ini",
+   "upgrade",
+   "0031_rate_limit_buckets:0036_typed_claim_grant",
+   "--sql"
+  ],
+  "env": "dummy unreachable MIGRATION_DATABASE_URL; offline mode opens no connection"
+ },
+ "normaliser": "tests/test_kernel_a111_upgrade.py::split_ddl: drop log lines and `--` comment lines, split on `;` outside quotes and dollar-quoted bodies, collapse whitespace (case kept), drop BEGIN/COMMIT",
+ "widenings": [
+  "0032: app_user SELECT, INSERT and column UPDATE on the new communication_dispatches",
+  "0035: SECURITY DEFINER function owned by app_admin",
+  "0036: GRANT EXECUTE on that function TO outbox_dispatcher"
+ ],
+ "expected_ordered": [
+  {
+   "index": 0,
+   "kind": "ddl",
+   "sha256": "013414c4eb23afaa1a32e2b353913cb5eb0f6ff96d1784b99735b95e8dc44f2a",
+   "normalised": "CREATE TABLE communication_dispatches ( dispatch_id UUID NOT NULL, tenant_id UUID NOT NULL, idempotency_key VARCHAR(200) NOT NULL, channel VARCHAR(40) NOT NULL, category VARCHAR(80) NOT NULL, address VARCHAR(320), subject TEXT, text_body TEXT, html_body TEXT, headers JSONB, attachments JSONB, content_fingerprint VARCHAR(64), template_provenance VARCHAR(255) NOT NULL, template_revision_id UUID, status VARCHAR(20) NOT NULL, requested_available_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, terminal_at TIMESTAMP WITH TIME ZONE, redacted_at TIMESTAMP WITH TIME ZONE, PRIMARY KEY (dispatch_id), CONSTRAINT fk_communication_dispatches_tenant FOREIGN KEY(tenant_id) REFERENCES tenants (id) ON DELETE CASCADE, CONSTRAINT ck_communication_dispatches_status CHECK (status IN ('pending', 'sent', 'failed', 'dead', 'suppressed', 'history')), CONSTRAINT ck_communication_dispatches_history_bare CHECK (status <> 'history' OR (address IS NULL AND subject IS NULL AND text_body IS NULL AND html_body IS NULL AND headers IS NULL AND attachments IS NULL AND content_fingerprint IS NULL)), CONSTRAINT ck_communication_dispatches_fingerprint CHECK (status = 'history' OR content_fingerprint IS NOT NULL), CONSTRAINT ck_communication_dispatches_address CHECK (status = 'history' OR redacted_at IS NOT NULL OR address IS NOT NULL), CONSTRAINT ck_communication_dispatches_redacted_bare CHECK (redacted_at IS NULL OR (address IS NULL AND subject IS NULL AND text_body IS NULL AND html_body IS NULL AND headers IS NULL AND attachments IS NULL)), CONSTRAINT ck_communication_dispatches_has_body CHECK (status = 'history' OR redacted_at IS NOT NULL OR text_body IS NOT NULL OR html_body IS NOT NULL), CONSTRAINT ck_communication_dispatches_redact_terminal CHECK (redacted_at IS NULL OR status <> 'pending') )"
+  },
+  {
+   "index": 1,
+   "kind": "ddl",
+   "sha256": "c1f628e91e18207680d05e9530fb9bce479cfb80c6cecbf6d018f5c920cb4b07",
+   "normalised": "CREATE UNIQUE INDEX uq_communication_dispatches_tenant_key ON communication_dispatches (tenant_id, idempotency_key)"
+  },
+  {
+   "index": 2,
+   "kind": "ddl",
+   "sha256": "17fec4e47b8d29e16c466a8ea42a55990aad8d51f63f916a6b7a10d70eb6bc5d",
+   "normalised": "ALTER TABLE communication_dispatches ENABLE ROW LEVEL SECURITY"
+  },
+  {
+   "index": 3,
+   "kind": "ddl",
+   "sha256": "7982c5fee7078c0417e316a22366d932c2d9678ff3852d0e7c395091f188af4c",
+   "normalised": "ALTER TABLE communication_dispatches FORCE ROW LEVEL SECURITY"
+  },
+  {
+   "index": 4,
+   "kind": "ddl",
+   "sha256": "f0688f56e0363e09a71dc8960003a9ea2bae2642a293bce1e3985f1b16d74d81",
+   "normalised": "CREATE POLICY communication_dispatches_tenant_isolation ON communication_dispatches USING (tenant_id = app_current_tenant_id()) WITH CHECK (tenant_id = app_current_tenant_id())"
+  },
+  {
+   "index": 5,
+   "kind": "ddl",
+   "sha256": "5c573b92aca83a6544c1465b8f9c6a8c564932748368cd1e006630abdd7a509e",
+   "normalised": "REVOKE ALL ON communication_dispatches FROM PUBLIC"
+  },
+  {
+   "index": 6,
+   "kind": "ddl",
+   "sha256": "509b9157a11197b4b1ce9587bcf2fff663275b5992a191dfdc06d6f2dddbc187",
+   "normalised": "REVOKE ALL ON communication_dispatches FROM app_user"
+  },
+  {
+   "index": 7,
+   "kind": "ddl",
+   "sha256": "4e04b91aee354ed36fdd455675bdef833b1842ead77be6014124008ad2fc0cc6",
+   "normalised": "REVOKE ALL ON communication_dispatches FROM outbox_dispatcher"
+  },
+  {
+   "index": 8,
+   "kind": "ddl",
+   "sha256": "299cdb330f20c0f1fd3ac6544e0d0f8d43b55b45d6a7fffa2398f91aa4a6438d",
+   "normalised": "GRANT SELECT, INSERT ON communication_dispatches TO app_user"
+  },
+  {
+   "index": 9,
+   "kind": "ddl",
+   "sha256": "5ec732dcbb692accde80fc0207df957e98bf84455be1399da16caa3f3848b550",
+   "normalised": "GRANT UPDATE (status, terminal_at, redacted_at, address, subject, text_body, html_body, headers, attachments) ON communication_dispatches TO app_user"
+  },
+  {
+   "index": 10,
+   "kind": "ddl",
+   "sha256": "8be8511e7b72a6987b73b1d2ac12b8107ce995af434ab971d3360db6230802c7",
+   "normalised": "CREATE FUNCTION communication_dispatches_guard() RETURNS trigger LANGUAGE plpgsql AS $fn$ DECLARE content_changed boolean; terminal constant text[] := ARRAY['sent','failed','dead','suppressed','history']; BEGIN content_changed := (NEW.address, NEW.subject, NEW.text_body, NEW.html_body, NEW.headers, NEW.attachments) IS DISTINCT FROM (OLD.address, OLD.subject, OLD.text_body, OLD.html_body, OLD.headers, OLD.attachments); IF OLD.redacted_at IS NOT NULL AND NEW.redacted_at IS DISTINCT FROM OLD.redacted_at THEN RAISE EXCEPTION 'communication_dispatches: redacted_at is one-way' USING ERRCODE = 'check_violation'; END IF; IF NEW.status IS DISTINCT FROM OLD.status AND NOT ( (OLD.status = 'pending' AND NEW.status IN ('sent','failed','dead','suppressed')) OR (OLD.status = 'dead' AND NEW.status = 'pending' AND OLD.redacted_at IS NULL) ) THEN RAISE EXCEPTION 'communication_dispatches: status % -> % is not allowed', OLD.status, NEW.status USING ERRCODE = 'check_violation'; END IF; IF OLD.redacted_at IS NULL AND NEW.redacted_at IS NOT NULL THEN IF NOT (OLD.status = ANY (terminal)) OR NEW.status <> OLD.status THEN RAISE EXCEPTION 'communication_dispatches: redaction needs an already-terminal status, ' 'unchanged' USING ERRCODE = 'check_violation'; END IF; ELSIF content_changed THEN RAISE EXCEPTION 'communication_dispatches: content is immutable' USING ERRCODE = 'check_violation'; END IF; RETURN NEW; END $fn$"
+  },
+  {
+   "index": 11,
+   "kind": "ddl",
+   "sha256": "facd931b033f2ecea7046e73de950ece7441e108f5fc6dd9c16f1e0f6be56faa",
+   "normalised": "CREATE TRIGGER communication_dispatches_guard BEFORE UPDATE ON communication_dispatches FOR EACH ROW EXECUTE FUNCTION communication_dispatches_guard()"
+  },
+  {
+   "index": 12,
+   "kind": "bookkeeping",
+   "sha256": "887c9ae610965368288af21de25e57cd2050f73f6ec7cffe112d66f3261fd5c0",
+   "normalised": "UPDATE alembic_version SET version_num='0032_communication_dispatches' WHERE alembic_version.version_num = '0031_rate_limit_buckets'"
+  },
+  {
+   "index": 13,
+   "kind": "ddl",
+   "sha256": "1a3c4980aa9f06e643a92b20c206bb05d0c4d55c6a3a1633a49c8d831c48a645",
+   "normalised": "REVOKE UPDATE, DELETE ON communication_deliveries FROM app_user"
+  },
+  {
+   "index": 14,
+   "kind": "bookkeeping",
+   "sha256": "7a31a57576db1f40f40c2b102ecc85e57522b18595b922b1349caec0df610a5c",
+   "normalised": "UPDATE alembic_version SET version_num='0033_receipts_append_only' WHERE alembic_version.version_num = '0032_communication_dispatches'"
+  },
+  {
+   "index": 15,
+   "kind": "ddl",
+   "sha256": "dc825239ea7e2b9562f9b4adf80bd706dc96f20085775e3cd6f78e8700bb3522",
+   "normalised": "REVOKE UPDATE, DELETE ON communication_deliveries FROM platform_api"
+  },
+  {
+   "index": 16,
+   "kind": "bookkeeping",
+   "sha256": "c298b45baf4475425c381ddacfd1308f26a560ea4a8abf913cd5189b87d9a1de",
+   "normalised": "UPDATE alembic_version SET version_num='0034_receipts_platform_ro' WHERE alembic_version.version_num = '0033_receipts_append_only'"
+  },
+  {
+   "index": 17,
+   "kind": "ddl",
+   "sha256": "bd5adc026ec2de9fa9a45e5c0776c3d621a897791d8ea07136eaa25f8cda117e",
+   "normalised": "CREATE INDEX ix_outbox_events_type_available ON outbox_events (event_type, available_at) WHERE status IN ('pending', 'claimed')"
+  },
+  {
+   "index": 18,
+   "kind": "ddl",
+   "sha256": "effb5a459947eabb972c597d3a42ea0b403c04f0e919053de2864159ed73b931",
+   "normalised": "CREATE OR REPLACE FUNCTION public.claim_outbox_batch_by_type( p_worker text, p_batch integer, p_stale_seconds integer, p_event_types text[]) RETURNS SETOF public.outbox_events LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $fn$ UPDATE public.outbox_events SET status = 'claimed', leased_by = p_worker, leased_at = now() WHERE id IN ( SELECT id FROM public.outbox_events WHERE event_type = ANY (p_event_types) AND ((status = 'pending' AND available_at <= now()) OR (status = 'claimed' AND leased_at < now() - make_interval(secs => p_stale_seconds))) ORDER BY available_at FOR UPDATE SKIP LOCKED LIMIT p_batch ) RETURNING *; $fn$"
+  },
+  {
+   "index": 19,
+   "kind": "ddl",
+   "sha256": "420bd8dcf39bc585a95c173ef632d545a9e59324a0ad4f629b234fc0dc7a9db6",
+   "normalised": "ALTER FUNCTION public.claim_outbox_batch_by_type(text, integer, integer, text[]) OWNER TO app_admin"
+  },
+  {
+   "index": 20,
+   "kind": "ddl",
+   "sha256": "27b1f1e801c8e4152c6f76774ec2984e421d4d9ca3a87673c3955519cc55509f",
+   "normalised": "REVOKE ALL ON FUNCTION public.claim_outbox_batch_by_type(text, integer, integer, text[]) FROM PUBLIC"
+  },
+  {
+   "index": 21,
+   "kind": "bookkeeping",
+   "sha256": "82a11fcfd05f6da3d1904ce4fed3bf186a686c2ef08eedd32fc91403cb422a62",
+   "normalised": "UPDATE alembic_version SET version_num='0035_outbox_typed_claim' WHERE alembic_version.version_num = '0034_receipts_platform_ro'"
+  },
+  {
+   "index": 22,
+   "kind": "ddl",
+   "sha256": "b13318ddf7b14217414f87f34422572a76236bc8e7ce54895844719d55e0a76a",
+   "normalised": "GRANT EXECUTE ON FUNCTION public.claim_outbox_batch_by_type(text, integer, integer, text[]) TO outbox_dispatcher"
+  },
+  {
+   "index": 23,
+   "kind": "bookkeeping",
+   "sha256": "23d9a6dbd897d074fc9d4e21b620911765cde2d6be2036d3c29b2c4d48697c8e",
+   "normalised": "UPDATE alembic_version SET version_num='0036_typed_claim_grant' WHERE alembic_version.version_num = '0035_outbox_typed_claim'"
+  }
+ ]
+}
