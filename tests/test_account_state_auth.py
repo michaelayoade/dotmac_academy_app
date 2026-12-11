@@ -10,6 +10,7 @@ revoke. They then keep passing after the kernel bump (defence in depth).
 from __future__ import annotations
 
 import pytest
+from dotmac_kernel.deps import authenticate_request, authorize_party
 from dotmac_kernel.models import AuthSession, Party
 from dotmac_kernel.session_runtime import resolve_database_runtime
 from sqlalchemy import func, select, update
@@ -18,7 +19,7 @@ from app.api import auth as api_auth
 from app.models.identity_extensions import AcademyAccountProfile
 from app.services import web_auth
 from app.web import reports as reports_web
-from tests.issue2_wave3_support import current_account, make_client, tenant_b
+from tests.issue2_wave3_support import current_account, grant_std, make_client, make_request, tenant_b
 
 assert current_account and tenant_b
 
@@ -98,3 +99,28 @@ def test_live_sessions_refused_on_next_request_and_reactivation_restores(current
     again = web_auth.sign_in(a.db, tenant_id=a.tid, email=a.email, password=PASSWORD)
     assert again is not None
     a.db.commit()
+
+
+def test_kernel_seam_refuses_an_inactive_party_with_an_unrevoked_session(current_account):
+    """Kernel a111 defence in depth: ``authenticate_request`` and ``authorize_party`` read ``Party.is_active`` per call."""
+    import app.main  # noqa: F401  (create_app installs the declared-permission registry)
+
+    a = current_account
+    grant_std(a.admin, tenant_id=a.tid, party_id=a.pid, role="student")
+    a.admin.commit()
+    request = make_request(a.tenant, a.token)
+    _rescope(a)
+    party = authenticate_request(request, a.db, token=a.token)
+    assert party is not None and party.id == a.pid
+    assert authorize_party(a.db, tenant=a.tenant, party=party, code="academy.web.access") is True
+
+    _set_state(a, "inactive", on=True)  # the session row stays unrevoked
+    _rescope(a)
+    assert authenticate_request(request, a.db, token=a.token) is None
+    assert authorize_party(a.db, tenant=a.tenant, party=party, code="academy.web.access") is False
+
+    _set_state(a, "inactive", on=False)
+    _rescope(a)
+    again = authenticate_request(request, a.db, token=a.token)
+    assert again is not None and again.id == a.pid
+    assert authorize_party(a.db, tenant=a.tenant, party=again, code="academy.web.access") is True
