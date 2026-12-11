@@ -17,7 +17,8 @@ from sqlalchemy import func, select, update
 
 from app.api import auth as api_auth
 from app.models.identity_extensions import AcademyAccountProfile
-from app.services import web_auth
+from app.services import ical, web_auth
+from app.web import calendar_feed as calendar_feed_web
 from app.web import reports as reports_web
 from tests.issue2_wave3_support import current_account, grant_std, make_client, make_request, tenant_b
 
@@ -124,3 +125,22 @@ def test_kernel_seam_refuses_an_inactive_party_with_an_unrevoked_session(current
     again = authenticate_request(request, a.db, token=a.token)
     assert again is not None and again.id == a.pid
     assert authorize_party(a.db, tenant=a.tenant, party=again, code="academy.web.access") is True
+
+
+@pytest.mark.parametrize("state", ["inactive", "suspended"])
+def test_calendar_feed_token_of_a_deactivated_or_suspended_account_is_a_404(current_account, state):
+    a = current_account
+    raw = ical.mint_feed_token(a.db, tenant_id=a.tid, person_id=a.pid)
+    a.db.commit()
+    client = make_client(a, calendar_feed_web.router)
+    client.cookies.clear()
+    ok = client.get("/calendar.ics", params={"token": raw})
+    assert ok.status_code == 200 and ok.headers["content-type"].startswith("text/calendar")
+
+    _set_state(a, state, on=True)
+    refused = client.get("/calendar.ics", params={"token": raw})
+    assert refused.status_code == 404 and "BEGIN:VCALENDAR" not in refused.text
+    assert refused.json() == client.get("/calendar.ics", params={"token": "unknown"}).json()
+
+    _set_state(a, state, on=False)
+    assert client.get("/calendar.ics", params={"token": raw}).status_code == 200

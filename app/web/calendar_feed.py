@@ -2,7 +2,8 @@
 
 Token auth only — calendar apps cannot send session cookies. An invalid,
 expired, or missing token is a 404 (the feed should be indistinguishable
-from absent without a valid token).
+from absent without a valid token). So is a valid token of an account that is
+no longer active (``Party.is_active`` false or profile not ``active``).
 """
 
 # Ported at new-composition genesis (web layer wave).
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_tenant
 from app.services import ical as ical_service
+from app.services.identity import current_account
 from app.services.settings_store import effective
 
 router = APIRouter(dependencies=[Depends(require_tenant)])
@@ -33,7 +35,8 @@ def calendar_feed(
     now = datetime.now(UTC)
     person_id = ical_service.resolve_feed_token(db, tenant_id=tenant.id, raw=token, now=now)
     private = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
-    if person_id is None:
+    # A feed token outlives the account's state: a deactivated or suspended account's feed is absent, not stale.
+    if person_id is None or current_account(db, tenant_id=tenant.id, party_id=person_id) is None:
         return JSONResponse(status_code=404, content={"detail": "Not Found"}, headers=private)
     events = ical_service.events_for_person(db, tenant_id=tenant.id, person_id=person_id, now=now)
     policy = effective(db, require_store=True)
