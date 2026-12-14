@@ -11,12 +11,13 @@ Proofs:
   body spells an unqualified generic type;
 - hijack probe: as ``app_user`` with temp ``uuid``/``text``/``record``/... domains, shadow temp tables and temp
   functions, the activation definer neither runs caller code nor changes privileges and returns normally.
-  A negative control re-widens the path and proves the probe really detects the capture.
+  A positive control installs the verbatim a0007 body and proves the probe really detects the capture.
 """
 
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -49,6 +50,10 @@ KERNEL_OWNED = {
 }
 ACADEMY_DEFINERS = {"activate_eligible_facilitator_nominations", "record_claimed_lab_check"}
 
+DEFINERS = (
+    "SELECT n.nspname, p.proname FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
+    "WHERE p.prosecdef AND n.nspname IN ('public', 'mod_learning') ORDER BY 1, 2"
+)
 FUNCTIONS = (
     "SELECT n.nspname, p.proname, p.prosecdef, p.proconfig, p.prosrc "
     "FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
@@ -92,7 +97,8 @@ def test_every_academy_security_definer_is_pinned_and_not_public(genesis_databas
     admin, _, _ = genesis_database
     with admin.connect() as conn:
         rows = conn.execute(text(FUNCTIONS)).all()
-        definers = {r.proname for r in rows if r.prosecdef and r.proname not in KERNEL_OWNED}
+        # Every language and every owner: a SQL-language or differently owned definer must not escape.
+        definers = {r.proname for r in conn.execute(text(DEFINERS)) if r.proname not in KERNEL_OWNED}
         # A new Academy definer must be added here deliberately, together with its pin.
         assert definers == ACADEMY_DEFINERS
         for row in rows:
@@ -101,8 +107,17 @@ def test_every_academy_security_definer_is_pinned_and_not_public(genesis_databas
             # E-3: every Academy-owned plpgsql function (definer, or invoker reachable from one) carries the pin.
             assert list(row.proconfig or []) == PIN, (row.nspname, row.proname, row.proconfig)
             no_comments = re.sub(r"--[^\n]*", "", row.prosrc)
-            assert not re.search(r"(?<![\w.])record\b", no_comments, re.I) or "pg_catalog.record" in no_comments
-            assert not re.search(r"(?<![\w.])(DECLARE|::)\s*(uuid|text|jsonb|bool)\b", no_comments, re.I)
+            # No bare `record` anywhere (a temp domain can capture it), and no bare generic type in a cast or in
+            # the DECLARE block (`name type`).
+            assert not re.search(r"(?<![\w.])record\b", no_comments, re.I), (row.proname, "bare record")
+            assert not re.search(r"::\s*(uuid|text|jsonb|bool|timestamptz)\b", no_comments, re.I), row.proname
+            declare = re.search(r"\bDECLARE\b(.*?)\bBEGIN\b", no_comments, re.I | re.S)
+            if declare:
+                assert not re.search(
+                    r"^\s*\w+\s+(constant\s+)?(uuid|text|jsonb|bool|record|timestamptz)\b",
+                    declare.group(1),
+                    re.I | re.M,
+                ), (row.proname, "bare DECLARE type")
         oids = conn.execute(
             text(
                 "SELECT p.oid FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
@@ -247,7 +262,7 @@ def _arm_traps(conn, probe_table: str, marker_table: str):
     )
 
 
-def _run_probe(admin, superuser, name):
+def _run_probe(admin, superuser, name, drop_record=False):
     """Returns (rows returned, marker rows, app_user can read probe table)."""
     tenant, nomination = _seed_ready_nomination(admin)
     with admin.begin() as conn:
@@ -262,6 +277,8 @@ def _run_probe(admin, superuser, name):
             )
             _scoped(conn, tenant)
             _arm_traps(conn, "zz_probe_secret", "zz_probe_marker")
+            if drop_record:
+                conn.execute(text("DROP DOMAIN pg_temp.record"))
             rows = conn.execute(
                 text("SELECT * FROM public.activate_eligible_facilitator_nominations(:t, :n, NULL, NULL, NULL, NULL)"),
                 {"t": tenant, "n": nomination},
@@ -290,13 +307,31 @@ def test_temp_schema_hijack_does_not_run_caller_code_in_the_activation_definer(g
     assert notes == 1
 
 
-def test_probe_detects_the_a0007_capture_when_the_path_is_re_widened(genesis_database):
+def _a0007_function_sql() -> str:
+    spec = importlib.util.spec_from_file_location(
+        "a0007_verbatim", ROOT / "alembic" / "versions" / "a0007_facilitator_activation.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module._FUNCTION.lstrip().startswith("CREATE FUNCTION")
+    return module._FUNCTION.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1)
+
+
+def test_probe_detects_the_verbatim_a0007_body_capture(genesis_database):
+    """Positive control: the exact a0007 definition (path `pg_catalog`, unqualified types) is captured by the
+    same probe. It does not rely on the kernel helper's unqualified `::uuid` (kernel a112 qualifies it).
+    The temp `record` domain is dropped so the a0007 body completes and the capture persists."""
     admin, superuser, name = genesis_database
     with admin.begin() as conn:
-        # Negative control only (disposable database): the pre-a0012 path.
-        conn.execute(text(f"ALTER FUNCTION {ACTIVATE} SET search_path = pg_catalog"))
-    _, markers, can_read, _, _ = _run_probe(admin, superuser, name)
-    assert markers > 0 or can_read, "the probe failed to detect the known capture"
+        conn.execute(text(_a0007_function_sql()))
+        assert conn.scalar(
+            text(
+                "SELECT proconfig = ARRAY['search_path=pg_catalog'] FROM pg_catalog.pg_proc WHERE oid = to_regprocedure(:s)"
+            ),
+            {"s": ACTIVATE},
+        )
+    _, markers, can_read, _, _ = _run_probe(admin, superuser, name, drop_record=True)
+    assert markers > 0 or can_read, "the probe failed to detect the known a0007 capture"
 
 
 def test_e3_invoker_callees_of_definers_are_pinned_or_inherit(genesis_database):
