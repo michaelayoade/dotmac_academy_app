@@ -12,6 +12,7 @@ IMPORTANT: no db.commit() inside handlers — get_db owns the transaction
 
 from __future__ import annotations
 
+from itertools import batched
 from uuid import UUID
 
 from dotmac_kernel.models import Party, PartyPerson, PartyType
@@ -27,6 +28,7 @@ from app.services import reminders as reminders_service
 from app.services.identity import AcademyCurrentAccount
 from app.services.product_admin_access import require_reminders_admin_access
 from app.web.pagination import pagination_context
+from app.web.tables import table_needs_full_result
 from app.web.templating import templates
 
 router = APIRouter(
@@ -42,10 +44,11 @@ def reminders_history(
     q: str | None = Query(None),
     delivery_status: str | None = Query(None, alias="status"),
     event_kind: str | None = Query(None),
-    limit: int = Query(10, ge=1, le=50),
+    limit: int = Query(25, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ) -> HTMLResponse:
     tenant = require_tenant(request)
+    full_result = table_needs_full_result(request)
     count_stmt = (
         select(func.count())
         .select_from(ReminderLog)
@@ -70,23 +73,23 @@ def reminders_history(
                 ReminderLog.event_kind.ilike(pattern),
             )
         )
-    total = int(db.scalar(count_stmt) or 0)
+    pagination = None
+    if not full_result:
+        pagination = pagination_context(total=int(db.scalar(count_stmt) or 0), limit=limit, offset=offset)
     rows = reminders_service.recent_log(
         db,
         tenant_id=tenant.id,
-        limit=limit,
-        offset=offset,
+        limit=None if full_result else limit,
+        offset=0 if full_result else offset,
         status=delivery_status,
         event_kind=event_kind,
         search=q,
     )
-    outbox_keys = [log.outbox_key for log, _person in rows if log.outbox_key]
+    outbox_keys = {log.outbox_key for log, _person in rows if log.outbox_key}
     delivery: dict[str, EmailOutbox] = {}
-    if outbox_keys:
+    for batch in batched(outbox_keys, 1000):
         for outbox in db.scalars(
-            select(EmailOutbox)
-            .where(EmailOutbox.tenant_id == tenant.id)
-            .where(EmailOutbox.idempotency_key.in_(outbox_keys))
+            select(EmailOutbox).where(EmailOutbox.tenant_id == tenant.id).where(EmailOutbox.idempotency_key.in_(batch))
         ).all():
             delivery[outbox.idempotency_key] = outbox
 
@@ -123,7 +126,7 @@ def reminders_history(
                 "queued": reminder_count("queued"),
                 "errors": provider_errors,
             },
-            "pagination": pagination_context(total=total, limit=limit, offset=offset),
+            "pagination": pagination,
         },
     )
 

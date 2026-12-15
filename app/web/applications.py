@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_tenant
-from app.models.admissions import APPLICANT_STATUSES, Applicant
+from app.models.admissions import Applicant
 from app.models.email_outbox import EmailOutbox
 from app.services import admissions as admissions_service
 from app.services.api_identity_reads import newest_applicant_invitation_event
@@ -25,6 +25,7 @@ from app.services.csv_reports import sanitize_cell
 from app.services.identity import AcademyCurrentAccount
 from app.services.web_auth import require_web_role
 from app.web.pagination import pagination_context
+from app.web.tables import table_needs_full_result
 from app.web.templating import templates
 
 router = APIRouter(
@@ -79,7 +80,7 @@ class ApplicationQuery(admissions_service.ApplicantTableFilters):
 
 
 class ApplicationPageQuery(ApplicationQuery):
-    limit: int = Field(default=8, ge=1, le=100)
+    limit: int = Field(default=25, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
 
 
@@ -162,6 +163,14 @@ def _applications_csv(applicants: list[Applicant], db: Session, *, include_invit
     return buf.getvalue()
 
 
+def _csv_response(applicants: list[Applicant], db: Session, *, include_invitation: bool) -> Response:
+    return Response(
+        content=_applications_csv(applicants, db, include_invitation=include_invitation),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=applications.csv"},
+    )
+
+
 @router.get("", response_class=HTMLResponse)
 def applications_page(
     request: Request,
@@ -169,16 +178,17 @@ def applications_page(
     db: Session = Depends(get_db),
 ):
     search = query.applicant_search()
+    full_result = table_needs_full_result(request)
     filter_error = query.filter_error(search["applied_from"], search["applied_to"])
     if filter_error:
         applicants = []
         total = 0
     else:
-        total = admissions_service.count_applicants(db, **search)
+        total = 0 if full_result else admissions_service.count_applicants(db, **search)
         applicants = admissions_service.list_applicants(
             db,
-            limit=query.limit,
-            offset=query.offset,
+            limit=None if full_result else query.limit,
+            offset=0 if full_result else query.offset,
             **search,
         )
     filter_params = tuple(
@@ -189,6 +199,12 @@ def applications_page(
         "total": admissions_service.count_applicants(db),
         "screened": admissions_service.count_applicants(db, status="screened"),
     }
+
+    def export_handler(applicants, mode):
+        if filter_error:
+            raise HTTPException(status_code=400, detail=filter_error)
+        return _csv_response(applicants, db, include_invitation=mode == "invitations")
+
     return templates.TemplateResponse(
         request,
         "admin/applications.html",
@@ -196,15 +212,15 @@ def applications_page(
             "request": request,
             "applicants": applicants,
             "filter_error": filter_error,
-            "statuses": APPLICANT_STATUSES,
             "filters": query,
             "filter_params": filter_params,
-            "export_query": urlencode(filter_params),
             "invitation_export_query": urlencode((*filter_params, ("include_invitation", "true"))),
-            "unassigned_program": admissions_service.UNASSIGNED_PROGRAM,
-            **admissions_service.applicant_filter_options(db),
+            "export_handler": export_handler,
+            "full_result": full_result,
             "metrics": application_metrics,
-            "pagination": pagination_context(total=total, limit=query.limit, offset=query.offset),
+            "pagination": (
+                None if full_result else pagination_context(total=total, limit=query.limit, offset=query.offset)
+            ),
         },
     )
 
@@ -218,11 +234,7 @@ def applications_export(
     if filter_error := query.filter_error(search["applied_from"], search["applied_to"]):
         raise HTTPException(status_code=400, detail=filter_error)
     applicants = admissions_service.list_applicants(db, **search)
-    return Response(
-        content=_applications_csv(applicants, db, include_invitation=query.include_invitation),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=applications.csv"},
-    )
+    return _csv_response(applicants, db, include_invitation=query.include_invitation)
 
 
 @router.get("/{applicant_id:uuid}", response_class=HTMLResponse)

@@ -317,13 +317,6 @@ class ApplicantTableFilters(BaseModel):
         return conditions
 
 
-def applicant_filter_options(db: Session) -> dict[str, list[str]]:
-    return {
-        name: list(db.scalars(select(column).where(column.is_not(None), column != "").distinct().order_by(column)))
-        for name, column in (("programs", Applicant.program), ("assessment_levels", Applicant.assessment_level))
-    }
-
-
 def list_applicants(
     db: Session,
     *,
@@ -377,8 +370,9 @@ def list_applicants(
         stmt = stmt.order_by(Applicant.assessment_score.desc().nullslast(), Applicant.created_at.desc())
     else:
         stmt = stmt.order_by(Applicant.applied_on.desc(), Applicant.created_at.desc())
+    stmt = stmt.order_by(Applicant.id)
     if limit is not None:
-        stmt = stmt.order_by(Applicant.id).limit(limit).offset(offset)
+        stmt = stmt.limit(limit).offset(offset)
     return list(db.scalars(stmt).all())
 
 

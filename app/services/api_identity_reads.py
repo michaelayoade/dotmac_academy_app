@@ -76,7 +76,7 @@ def _audit_event_select(tenant_id, *, action=None, actor_party_id=None):
 
 def _audit_rows(db, *, tenant_id, action=None, actor_party_id=None, limit=None, offset=0):
     stmt = _audit_event_select(tenant_id, action=action, actor_party_id=actor_party_id)
-    stmt = stmt.order_by(AuditEvent.created_at.desc())
+    stmt = stmt.order_by(AuditEvent.created_at.desc(), AuditEvent.id)
     if limit is not None:
         stmt = stmt.limit(limit)
     if offset:
