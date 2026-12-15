@@ -6,10 +6,13 @@ from __future__ import annotations
 
 import csv
 from datetime import date
+from typing import Annotated, TypedDict
+from urllib.parse import urlencode
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -37,6 +40,51 @@ def _parse_optional_date(value: str | None, field: str) -> date | None:
         return date.fromisoformat(value)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid {field} date.") from exc
+
+
+class ApplicantSearch(TypedDict):
+    status: str | None
+    search: str | None
+    applied_from: date | None
+    applied_to: date | None
+    rank_by_score: bool
+    include_invalid: bool
+    table_filters: admissions_service.ApplicantTableFilters
+
+
+class ApplicationQuery(admissions_service.ApplicantTableFilters):
+    status: str = ""
+    q: str = ""
+    applied_from: str = ""
+    applied_to: str = ""
+    rank: bool = False
+
+    def applicant_search(self) -> ApplicantSearch:
+        return {
+            "status": self.status or None,
+            "search": self.q or None,
+            "applied_from": _parse_optional_date(self.applied_from, "from"),
+            "applied_to": _parse_optional_date(self.applied_to, "to"),
+            "rank_by_score": self.rank,
+            "include_invalid": self.assessment_validity == "invalid",
+            "table_filters": self,
+        }
+
+    def filter_error(self, from_date: date | None, to_date: date | None) -> str | None:
+        if from_date is not None and to_date is not None and from_date > to_date:
+            return "Start date must be before or the same as end date."
+        if self.score_min is not None and self.score_max is not None and self.score_min > self.score_max:
+            return "Minimum assessment score must be at or below the maximum score."
+        return None
+
+
+class ApplicationPageQuery(ApplicationQuery):
+    limit: int = Field(default=8, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+
+
+class ApplicationExportQuery(ApplicationQuery):
+    include_invitation: bool = False
 
 
 def _invitation_export_info(db: Session, applicant: Applicant) -> dict[str, str]:
@@ -117,41 +165,26 @@ def _applications_csv(applicants: list[Applicant], db: Session, *, include_invit
 @router.get("", response_class=HTMLResponse)
 def applications_page(
     request: Request,
-    status: str | None = Query(default=None),
-    q: str | None = Query(default=None),
-    applied_from: str | None = Query(default=None),
-    applied_to: str | None = Query(default=None),
-    rank: bool = Query(default=False),
-    limit: int = Query(default=8, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    query: Annotated[ApplicationPageQuery, Query()],
     db: Session = Depends(get_db),
 ):
-    from_date = _parse_optional_date(applied_from, "from")
-    to_date = _parse_optional_date(applied_to, "to")
-    filter_error = None
-    if from_date is not None and to_date is not None and from_date > to_date:
-        filter_error = "Start date must be before or the same as end date."
+    search = query.applicant_search()
+    filter_error = query.filter_error(search["applied_from"], search["applied_to"])
+    if filter_error:
         applicants = []
         total = 0
     else:
-        total = admissions_service.count_applicants(
-            db,
-            status=status or None,
-            search=q or None,
-            applied_from=from_date,
-            applied_to=to_date,
-            rank_by_score=rank,
-        )
+        total = admissions_service.count_applicants(db, **search)
         applicants = admissions_service.list_applicants(
             db,
-            status=status or None,
-            search=q or None,
-            applied_from=from_date,
-            applied_to=to_date,
-            rank_by_score=rank,
-            limit=limit,
-            offset=offset,
+            limit=query.limit,
+            offset=query.offset,
+            **search,
         )
+    filter_params = tuple(
+        (name, "true" if value is True else str(value))
+        for name, value in query.model_dump(exclude={"limit", "offset"}, exclude_defaults=True).items()
+    )
     application_metrics = {
         "total": admissions_service.count_applicants(db),
         "screened": admissions_service.count_applicants(db, status="screened"),
@@ -164,41 +197,29 @@ def applications_page(
             "applicants": applicants,
             "filter_error": filter_error,
             "statuses": APPLICANT_STATUSES,
-            "selected_status": status or "",
-            "search_query": q or "",
-            "applied_from": from_date.isoformat() if from_date else "",
-            "applied_to": to_date.isoformat() if to_date else "",
-            "rank": rank,
+            "filters": query,
+            "filter_params": filter_params,
+            "export_query": urlencode(filter_params),
+            "invitation_export_query": urlencode((*filter_params, ("include_invitation", "true"))),
+            "unassigned_program": admissions_service.UNASSIGNED_PROGRAM,
+            **admissions_service.applicant_filter_options(db),
             "metrics": application_metrics,
-            "pagination": pagination_context(total=total, limit=limit, offset=offset),
+            "pagination": pagination_context(total=total, limit=query.limit, offset=query.offset),
         },
     )
 
 
 @router.get("/export.csv")
 def applications_export(
-    status: str | None = Query(default=None),
-    q: str | None = Query(default=None),
-    applied_from: str | None = Query(default=None),
-    applied_to: str | None = Query(default=None),
-    rank: bool = Query(default=False),
-    include_invitation: bool = Query(default=False),
+    query: Annotated[ApplicationExportQuery, Query()],
     db: Session = Depends(get_db),
 ):
-    from_date = _parse_optional_date(applied_from, "from")
-    to_date = _parse_optional_date(applied_to, "to")
-    if from_date is not None and to_date is not None and from_date > to_date:
-        raise HTTPException(status_code=400, detail="Start date must be before or the same as end date.")
-    applicants = admissions_service.list_applicants(
-        db,
-        status=status or None,
-        search=q or None,
-        applied_from=from_date,
-        applied_to=to_date,
-        rank_by_score=rank,
-    )
+    search = query.applicant_search()
+    if filter_error := query.filter_error(search["applied_from"], search["applied_to"]):
+        raise HTTPException(status_code=400, detail=filter_error)
+    applicants = admissions_service.list_applicants(db, **search)
     return Response(
-        content=_applications_csv(applicants, db, include_invitation=include_invitation),
+        content=_applications_csv(applicants, db, include_invitation=query.include_invitation),
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=applications.csv"},
     )

@@ -253,6 +253,66 @@ def test_public_application_admin_review_onboarding_invite_claim_and_login(curre
     )
 
 
+_APPLICATION_FILTERS = r"""
+from datetime import UTC, date, datetime
+from urllib.parse import urlencode
+
+program = "Fibre & Network"
+with inspect_db() as db:
+    for index in range(3):
+        db.add(Applicant(
+            tenant_id=tid,
+            first_name="Filter", last_name="Candidate", email=f"filter+{index}@example.test",
+            phone="+2345550100", program=program, status="screened", applied_on=date(2026, 1, index + 1),
+            assessment_taken_at=datetime(2026, 1, 5, tzinfo=UTC), assessment_score=(0.8, 0.9, 1.0)[index],
+            assessment_level="advanced", assessment_valid=True,
+            date_of_birth=date(2000, 1, 1), state="Lagos", city="Lagos",
+            highest_qualification="Diploma", years_experience=0, has_device=False, has_internet=True,
+        ))
+    db.add(Applicant(
+        tenant_id=tid, first_name="Newer", last_name="Candidate", email="outside@example.test",
+        applied_on=date(2026, 1, 4),
+    ))
+
+login(os.environ["JOURNEY_EMAIL"], "chosen-password9")
+path = "/admin/applications"
+assert "outside@example.test" in csrf_get(path + "?limit=1").text
+filters = {
+    "q": "filter candidate", "email": "FILTER+", "phone": "+234555",
+    "program": program, "status": "screened", "profile": "complete",
+    "applied_from": "2026-01-01", "applied_to": "2026-01-05",
+    "assessment": "taken", "assessment_validity": "valid", "assessment_level": "advanced",
+    "score_min": "80", "score_max": "90",
+}
+first = csrf_get(path + "?" + urlencode({**filters, "limit": 1}))
+assert "filter+1@example.test" in first.text
+assert "filter+0@example.test" not in first.text and "filter+2@example.test" not in first.text
+links = Links()
+links.feed(first.text)
+next_page = next(link for link in links.links if parse_qs(urlsplit(link).query).get("offset") == ["1"])
+assert all(parse_qs(urlsplit(next_page).query)[key] == [value] for key, value in filters.items())
+assert "filter+0@example.test" in csrf_get(next_page).text
+
+export_links = [link for link in links.links if urlsplit(link).path == f"{path}/export.csv"]
+assert len(export_links) == 2
+for href in export_links:
+    export = csrf_get(href)
+    assert "filter+1@example.test" in export.text and "filter+0@example.test" in export.text
+    assert "filter+2@example.test" not in export.text and "outside@example.test" not in export.text
+    assert ("Invitation Status" in export.text) == ("include_invitation=true" in href)
+assert "outside@example.test" in csrf_get(
+    path + "?program=__unassigned__&profile=incomplete&assessment=not_taken&score_min=&score_max="
+).text
+"""
+
+
+def test_application_table_filters_apply_before_pagination_and_to_exports(current_account):
+    a = current_account
+    grant_std(a.admin, tenant_id=a.tid, party_id=a.pid, role="admin")
+    a.admin.commit()
+    _run(a, _APPLICATION_FILTERS)
+
+
 _RESET = r"""
 email = os.environ["JOURNEY_EMAIL"]
 csrf_get("/forgot")
