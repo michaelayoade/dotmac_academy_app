@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from app.api.deps import get_db
 from app.services.exceptions import BadRequestError
 from app.web import lifecycle
+from app.web.applications import ApplicationPageQuery
 from app.web.templating import templates
 from tests.issue2_wave1_fixtures import app_client  # noqa: F401
 
@@ -205,7 +206,13 @@ def test_shared_pagination_recovers_stale_offsets_and_preserves_filters(total, o
     rendered = templates.TemplateResponse(
         request,
         "admin/applications.html",
-        {"pagination": page, "metrics": {}, "applicants": [], "selected_status": "pending"},
+        {
+            "pagination": page,
+            "metrics": {},
+            "applicants": [],
+            "filters": ApplicationPageQuery(status="pending", limit=10),
+            "filter_params": (("status", "pending"),),
+        },
     ).body.decode()
     assert page["offset"] == 100 and page["page_start"] == page["page_end"] == 0
     document = Document(rendered)
@@ -239,7 +246,13 @@ def test_shared_pagination_valid_window_keeps_navigation_and_filter(app_client):
     response = templates.TemplateResponse(
         request,
         "admin/applications.html",
-        {"pagination": page, "metrics": {}, "applicants": [], "selected_status": "pending"},
+        {
+            "pagination": page,
+            "metrics": {},
+            "applicants": [],
+            "filters": ApplicationPageQuery(status="pending", limit=10),
+            "filter_params": (("status", "pending"),),
+        },
     )
     document = Document(response.body.decode())
     assert (page["page_start"], page["page_end"], page["current_page"]) == (11, 20, 2)
