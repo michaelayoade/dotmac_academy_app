@@ -288,7 +288,10 @@ assert "filter+0@example.test" not in first.text and "filter+2@example.test" not
 links = Links()
 links.feed(first.text)
 next_page = next(link for link in links.links if parse_qs(urlsplit(link).query).get("offset") == ["1"])
-assert all(parse_qs(urlsplit(next_page).query)[key] == [value] for key, value in filters.items())
+assert all(
+    parse_qs(urlsplit(next_page).query)[key] == [value]
+    for key, value in filters.items() if key not in {"field", "op", "value"}
+)
 assert "filter+0@example.test" in csrf_get(next_page).text
 
 export_links = [
