@@ -8,6 +8,7 @@ from dotmac_kernel.templating import render
 from app.services.localtime import academy_tz_label, to_local
 from app.ui import template_globals
 from app.web.context import nav_context
+from app.web.responses import notices_for
 from app.web.tables import prepare_table, table_csv
 
 
@@ -76,6 +77,16 @@ class _ProductTemplates:
             brand["name"] = navigation["branding_name"]
             brand["mark"] = brand["name"][:1]
             context["brand"] = brand
+        notices = {}
+        if (
+            request.scope.get("method") == "GET"
+            and not request.headers.get("HX-Request")
+            and values.get("status_code", 200) == 200
+            and request.cookies
+        ):
+            notices = notices_for(request)
+            if notices:
+                context["action_notice"] = " ".join(notices.values())
         export = None
 
         def data_table(key, columns, records, **options):
@@ -89,7 +100,12 @@ class _ProductTemplates:
         response = render(
             request, values["name"], context, status_code=values.get("status_code", 200), filters=_PRODUCT_FILTERS
         )
-        return table_csv(export) if export is not None else response
+        if export is not None:
+            return table_csv(export)
+        for key in notices:
+            response.delete_cookie(key, path=request.url.path)
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
 
 
 templates = _ProductTemplates()

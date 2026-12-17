@@ -20,6 +20,7 @@
         <div class="h-full rounded-full bg-brand-500" style="width: {{ c.pct }}%"></div>
       </div>
       <p class="mt-2 text-xs">{{ c.locked_reason or 'Complete the previous course to unlock this course.' }}</p>
+      <a href="/courses/{{ c.course.slug }}" class="btn-secondary">View prerequisites</a>
     </div>
   </div>
   {% else %}

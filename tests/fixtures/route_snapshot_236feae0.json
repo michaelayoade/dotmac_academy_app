@@ -129,6 +129,22 @@
  ],
  [
   "APIRoute",
+  "/admin/applications/prerequisites",
+  [
+   "GET"
+  ],
+  "web:staff_admin:academy:legacy:prerequisite_requests"
+ ],
+ [
+  "APIRoute",
+  "/admin/applications/prerequisites/{request_id}/{decision}",
+  [
+   "POST"
+  ],
+  "web:staff_admin:academy:legacy:review_prerequisite"
+ ],
+ [
+  "APIRoute",
   "/admin/applications/{applicant_id:uuid}",
   [
    "GET"
@@ -478,6 +494,14 @@
    "POST"
   ],
   "web:staff_admin:academy:legacy:subtopic_complete"
+ ],
+ [
+  "APIRoute",
+  "/courses/{slug}/prerequisites/{required_id}",
+  [
+   "POST"
+  ],
+  "web:staff_admin:academy:legacy:request_prerequisite"
  ],
  [
   "APIRoute",

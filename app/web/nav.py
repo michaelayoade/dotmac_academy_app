@@ -52,6 +52,7 @@ AREAS: list[dict] = [
         "sidebar": [
             {"label": "Console", "path": "/admin"},
             {"label": "Applications", "path": "/admin/applications"},
+            {"label": "Prerequisite requests", "path": "/admin/applications/prerequisites"},
             {"label": "Users", "path": "/admin/users"},
             {"label": "Audit", "path": "/admin/audit"},
             {"label": "Reminders", "path": "/admin/reminders"},

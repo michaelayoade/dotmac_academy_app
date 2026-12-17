@@ -31,6 +31,7 @@ from app.services.password_change import change_password
 from app.services.profile_policy import profile_policy
 from app.services.roles import role_slugs
 from app.services.web_auth import require_web_user
+from app.web.responses import with_notice
 from app.web.templating import templates
 
 router = APIRouter(dependencies=[Depends(require_tenant)])
@@ -149,6 +150,7 @@ def avatar_upload(
         return _flash(request, False, str(exc))
     resp = _flash(request, True, "Photo updated.")
     resp.headers["HX-Refresh"] = "true"
+    with_notice(request, resp, "/account", "Photo updated.")
     return resp
 
 

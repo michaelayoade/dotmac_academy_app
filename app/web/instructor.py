@@ -42,7 +42,7 @@ from dotmac_learning.curriculum_models import Chapter
 from dotmac_learning.models import Activity, Course, CourseCompletion, Score, Submission
 from dotmac_learning.participation_models import Cohort, CourseOffering, Enrollment
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.datastructures import FormData
@@ -341,7 +341,7 @@ def create_cohort(
     _global_staff_or_403(db, tenant_id=tenant.id, person_id=person.id)
     create_learning_cohort(db, CreateCohortCommand(tenant_id=tenant.id, name=name, discipline=discipline))
     # No db.commit() here — get_db commits after the response is returned.
-    return hx_redirect(request, "/instructor/cohorts")
+    return hx_redirect(request, "/instructor/cohorts", message="Cohort created.")
 
 
 def _split_emails(*fields: str) -> list[str]:
@@ -756,7 +756,7 @@ def nominate_facilitator(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except BadRequestError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return hx_redirect(request, "/instructor/cohorts")
+    return hx_redirect(request, "/instructor/cohorts", message="Facilitator nominated.")
 
 
 @router.post("/facilitators/{nomination_id}/revoke")
@@ -780,7 +780,7 @@ def revoke_facilitator_nomination(
         )
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return hx_redirect(request, "/instructor/cohorts")
+    return hx_redirect(request, "/instructor/cohorts", message="Nomination revoked.")
 
 
 @router.post("/cohorts/{cohort_id}/enroll", dependencies=[Depends(require_web_role("instructor"))])
@@ -817,11 +817,16 @@ def enroll_student(
     enrolled = len(result["enrolled"])
     reactivated = len(result["reactivated"])
     already_active = len(result["already_active"])
-    summary = f"Enrolled {enrolled}."
+    summary = ""
     if reactivated:
         summary += f" Reactivated {reactivated}."
     if already_active:
         summary += f" Already active: {already_active}."
+    notice = ("1 student enrolled." if enrolled == 1 else f"{enrolled} students enrolled.") + summary
+    if result["admin_required"]:
+        notice += f" Require admin reactivation: {len(result['admin_required'])}."
+    if result["not_found"]:
+        notice += f" Unknown addresses: {len(result['not_found'])}."
     if result["admin_required"]:
         summary += " Requires admin to reactivate: " + ", ".join(_e(e) for e in result["admin_required"]) + "."
     if result["not_found"]:
@@ -832,10 +837,11 @@ def enroll_student(
         and target != "/instructor/cohorts"
         and not (result["admin_required"] or result["not_found"])
     ):
-        return hx_redirect(request, target)
+        return hx_redirect(request, target, message=notice)
     if request.headers.get("HX-Request"):
+        summary = f"Enrolled {enrolled}." + summary
         return HTMLResponse(f'<div class="enroll-summary" role="status">{summary}</div>')
-    return RedirectResponse(target, status_code=status.HTTP_303_SEE_OTHER)
+    return hx_redirect(request, target, message=notice)
 
 
 @router.post(
@@ -882,7 +888,7 @@ def change_roster_state(
         )
     except NotFoundError as exc:
         return _hx_error(request, f"roster-state-error-{cohort_id}-{person_id}", str(exc))
-    return hx_redirect(request, _cohort_action_target(cohort_id, return_to))
+    return hx_redirect(request, _cohort_action_target(cohort_id, return_to), message="Enrollment status updated.")
 
 
 async def _form_data(request: Request) -> FormData:
@@ -931,7 +937,7 @@ def create_track_for_cohort(
         )
     except (BadRequestError, NotFoundError) as exc:
         return _hx_error(request, f"track-form-error-{cohort_id}", str(exc))
-    return hx_redirect(request, "/instructor/cohorts")
+    return hx_redirect(request, "/instructor/cohorts", message="Track created.")
 
 
 @router.post(
@@ -964,7 +970,7 @@ def add_courses_to_track(
         )
     except (BadRequestError, NotFoundError) as exc:
         return _hx_error(request, f"track-courses-error-{track_id}", str(exc))
-    return hx_redirect(request, "/instructor/cohorts")
+    return hx_redirect(request, "/instructor/cohorts", message="Courses added to track.")
 
 
 @router.post("/tracks/{track_id}/reorder", dependencies=[Depends(require_web_role("instructor"))])
@@ -998,7 +1004,7 @@ def reorder_track(
         track_svc.reorder_track_courses(db, tenant_id=tenant.id, track_id=track_id, ordered_course_ids=ordered)
     except (BadRequestError, NotFoundError) as exc:
         return _hx_error(request, f"track-reorder-error-{track_id}", str(exc))
-    return hx_redirect(request, "/instructor/cohorts")
+    return hx_redirect(request, "/instructor/cohorts", message="Track order saved.")
 
 
 @router.post(
@@ -1019,7 +1025,7 @@ def change_roster_track(
         )
     except NotFoundError as exc:
         return _hx_error(request, f"roster-track-error-{cohort_id}-{person_id}", str(exc))
-    return hx_redirect(request, "/instructor/cohorts")
+    return hx_redirect(request, "/instructor/cohorts", message="Student track updated.")
 
 
 @router.post(
@@ -1047,7 +1053,7 @@ def clear_roster_track(
         track_svc.clear_enrollment_track(db, tenant_id=tenant.id, cohort_id=cohort_id, person_id=person_id)
     except NotFoundError as exc:
         return _hx_error(request, f"roster-track-clear-error-{cohort_id}-{person_id}", str(exc))
-    return hx_redirect(request, "/instructor/cohorts")
+    return hx_redirect(request, "/instructor/cohorts", message="Track assignment cleared.")
 
 
 @router.post("/cohorts/{cohort_id}/invite", dependencies=[Depends(require_web_role("instructor"))])
@@ -1124,7 +1130,7 @@ def invite_to_cohort(
                 status = "Invite email queued." if sent else "Invite email could not be queued."
             target = _cohort_action_target(cohort_id, return_to)
             if request.headers.get("HX-Request") and target != "/instructor/cohorts":
-                return hx_redirect(request, target)
+                return hx_redirect(request, target, message=status)
             # Surface _apply_assignment's descriptions (e.g. "reactivated (was
             # dropped)", "already an instructor, role unchanged") — previously
             # computed but silently discarded on this surface.
@@ -1317,7 +1323,7 @@ def set_cohort_delivery_mode(
 
 def _timetable_redirect(request: Request, cohort_id: UUID) -> Response:
     target = f"/instructor/cohorts/{cohort_id}/timetable"
-    return hx_redirect(request, target)
+    return hx_redirect(request, target, message="Timetable updated.")
 
 
 @router.post("/people/{person_id}/status", dependencies=[Depends(require_web_role("admin"))])
@@ -1333,7 +1339,7 @@ def change_account_status(
     suspend admins or peer instructors (the whole route requires the admin role).
     """
     set_web_account_status(db, request, person_id=person_id, status=status_value, forbidden_detail="Forbidden")
-    return hx_redirect(request, "/instructor/cohorts")
+    return hx_redirect(request, "/instructor/cohorts", message="Account status updated.")
 
 
 @router.get("/courses", response_class=HTMLResponse)
@@ -1368,7 +1374,7 @@ def author_create_course(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only admins can create courses")
     course = create_course(db, tenant_id=tenant.id, slug=slug, title=title, discipline=discipline)
     target = f"/instructor/courses/{course.id}/edit"
-    return hx_redirect(request, target)
+    return hx_redirect(request, target, message="Course created.")
 
 
 @router.get("/courses/{course_id}/edit", response_class=HTMLResponse)
@@ -1478,7 +1484,7 @@ def author_upsert_chapter(
     _authorable_course_or_404(db, tenant_id=tenant.id, person_id=person.id, course_id=course_id)
     upsert_chapter(db, tenant_id=tenant.id, course_id=course_id, number=number, title=title, body_md=body_md, part=part)
     target = f"/instructor/courses/{course_id}/edit"
-    return hx_redirect(request, target)
+    return hx_redirect(request, target, message="Chapter saved.")
 
 
 @router.post("/courses/{course_id}/chapters/{chapter_id}/delete")
@@ -1494,7 +1500,7 @@ def author_delete_chapter(
     _authorable_course_or_404(db, tenant_id=tenant.id, person_id=person.id, course_id=course_id)
     delete_chapter(db, tenant_id=tenant.id, course_id=course_id, chapter_id=chapter_id)
     target = f"/instructor/courses/{course_id}/edit"
-    return hx_redirect(request, target)
+    return hx_redirect(request, target, message="Chapter deleted.")
 
 
 @router.post("/courses/{course_id}/status")
@@ -1518,7 +1524,7 @@ def set_course_status(
     except ReferenceNotFound as exc:
         raise HTTPException(status_code=404) from exc
     target = f"/instructor/courses/{course_id}/edit"
-    return hx_redirect(request, target)
+    return hx_redirect(request, target, message="Course status updated.")
 
 
 @router.get("/results", response_class=HTMLResponse)
@@ -1696,7 +1702,7 @@ def override(
         max_score=max_score,
         reason=reason,
     )
-    return hx_redirect(request, "/instructor/results")
+    return hx_redirect(request, "/instructor/results", message="Result override saved.")
 
 
 @router.post("/activities/{activity_id}/attempts/grant")
@@ -1752,7 +1758,7 @@ def grant_attempt(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return hx_redirect(request, "/instructor/results")
+    return hx_redirect(request, "/instructor/results", message="Additional attempt granted.")
 
 
 @router.get(
@@ -1800,7 +1806,7 @@ def announcements_create(
         body_md=body_md,
         cohort_id=cid,
     )
-    return hx_redirect(request, "/instructor/announcements")
+    return hx_redirect(request, "/instructor/announcements", message="Announcement saved.")
 
 
 @router.post(
@@ -1814,7 +1820,7 @@ def announcement_delete(
 ):
     tenant = require_tenant(request)
     ann_svc.delete(db, tenant_id=tenant.id, announcement_id=announcement_id)
-    return hx_redirect(request, "/instructor/announcements")
+    return hx_redirect(request, "/instructor/announcements", message="Announcement deleted.")
 
 
 # --- question-bank authoring (thin composition over Learning) -------------
@@ -1931,7 +1937,9 @@ def bank_create_draft(
             },
             status_code=400,
         )
-    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{fact.bank_id}")
+    return hx_redirect(
+        request, f"/instructor/courses/{course_id}/banks/{fact.bank_id}", message="Question bank draft created."
+    )
 
 
 def _bank_import_failure_page(request: Request, db: Session, tenant, course, exc: Exception):
@@ -1954,8 +1962,12 @@ def _bank_import_failure_page(request: Request, db: Session, tenant, course, exc
 
 def _bank_import_redirect(request: Request, course_id: UUID, report):
     if report.version_id is None:
-        return hx_redirect(request, f"/instructor/courses/{course_id}/banks")
-    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{report.bank_id}")
+        return hx_redirect(
+            request, f"/instructor/courses/{course_id}/banks", message="Import processed. No new version created."
+        )
+    return hx_redirect(
+        request, f"/instructor/courses/{course_id}/banks/{report.bank_id}", message="Question bank imported."
+    )
 
 
 @router.post("/courses/{course_id}/banks/import", name="bank_import_yaml")
@@ -2092,7 +2104,7 @@ def bank_upsert_question(
         _banks.upsert_question(db, tenant_id=tenant.id, version_id=draft.id, question=write, context=context)
     except _BANK_ERRORS as exc:
         return _bank_page(request, course=course, bank=bank, db=db, tenant_id=tenant.id, error=str(exc))
-    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{bank_id}")
+    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{bank_id}", message="Question saved.")
 
 
 @router.post("/courses/{course_id}/banks/{bank_id}/draft/questions/{ext_id}/delete")
@@ -2113,7 +2125,7 @@ def bank_delete_question(
         raise HTTPException(status_code=400, detail="No draft to edit")
     context = _banks.web_bank_audit_context(tenant_id=tenant.id, account=person)
     _banks.delete_question(db, tenant_id=tenant.id, version_id=draft.id, ext_id=ext_id, context=context)
-    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{bank_id}")
+    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{bank_id}", message="Question deleted.")
 
 
 @router.post("/courses/{course_id}/banks/{bank_id}/draft/discard")
@@ -2133,7 +2145,7 @@ def bank_discard_draft(
         raise HTTPException(status_code=400, detail="No draft to discard")
     context = _banks.web_bank_audit_context(tenant_id=tenant.id, account=person)
     _banks.discard_draft(db, tenant_id=tenant.id, version_id=draft.id, context=context)
-    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{bank_id}")
+    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{bank_id}", message="Draft discarded.")
 
 
 @router.post("/courses/{course_id}/banks/{bank_id}/draft/lint", response_class=HTMLResponse)
@@ -2184,7 +2196,7 @@ def bank_publish(
         _banks.publish(db, tenant_id=tenant.id, version_id=draft.id, context=context, course_slug=course.slug)
     except _BANK_ERRORS as exc:
         return _bank_page(request, course=course, bank=bank, db=db, tenant_id=tenant.id, error=str(exc))
-    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{bank_id}")
+    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{bank_id}", message="Question bank published.")
 
 
 @router.post("/courses/{course_id}/banks/{bank_id}/versions/{version_id}/retire")
@@ -2208,7 +2220,7 @@ def bank_retire(
         _banks.retire(db, tenant_id=tenant.id, version_id=version_id, reason=reason, context=context)
     except _BANK_ERRORS as exc:
         return _bank_page(request, course=course, bank=bank, db=db, tenant_id=tenant.id, error=str(exc))
-    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{bank_id}")
+    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{bank_id}", message="Question bank retired.")
 
 
 @router.post("/courses/{course_id}/banks/{bank_id}/versions/{version_id}/repoint")
@@ -2234,7 +2246,9 @@ def bank_repoint(
         )
     except _BANK_ERRORS as exc:
         return _bank_page(request, course=course, bank=bank, db=db, tenant_id=tenant.id, error=str(exc))
-    return hx_redirect(request, f"/instructor/courses/{course_id}/banks/{bank_id}")
+    return hx_redirect(
+        request, f"/instructor/courses/{course_id}/banks/{bank_id}", message="Question bank reference updated."
+    )
 
 
 @router.get("/courses/{course_id}/banks/{bank_id}/versions/{version_id}/export")

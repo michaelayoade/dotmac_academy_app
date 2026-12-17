@@ -47,4 +47,4 @@ def read_all(
 ) -> Response:
     tenant = require_tenant(request)
     notif_svc.mark_all_read(db, tenant_id=tenant.id, person_id=person.id)
-    return hx_redirect(request, "/notifications")
+    return hx_redirect(request, "/notifications", message="Notifications marked as read.")
