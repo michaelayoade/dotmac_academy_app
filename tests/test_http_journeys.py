@@ -295,14 +295,14 @@ assert "filter+0@example.test" in csrf_get(next_page).text
 
 export_links = [
     link for link in links.links
-    if urlsplit(link).path == f"{path}/export.csv" or "table_export=1" in link
+    if "table_export=" in link
 ]
 assert len(export_links) == 2
 for href in export_links:
     export = csrf_get(href)
     assert "filter+1@example.test" in export.text and "filter+0@example.test" in export.text
     assert "filter+2@example.test" not in export.text and "outside@example.test" not in export.text
-    assert ("Invitation Status" in export.text) == ("include_invitation=true" in href)
+    assert ("Invitation Status" in export.text) == ("table_export=invitations" in href)
 assert "outside@example.test" in csrf_get(
     path + "?program=__unassigned__&profile=incomplete&assessment=not_taken&score_min=&score_max="
 ).text

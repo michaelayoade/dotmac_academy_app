@@ -40,14 +40,6 @@ _PARAMETERS = (
 )
 
 
-def table_needs_full_result(request):
-    # shortcut: shared filters scan authorized projections in memory until a large table needs a SQL-backed adapter.
-    params = request.query_params
-    return any(params.get(name) for name in ("table_q", "sort", "table_export")) or any(
-        params.getlist("field") + params.getlist("rule")
-    )
-
-
 def _rules(params):
     yield from zip(params.getlist("field"), params.getlist("op"), params.getlist("value"), strict=False)
     for raw in params.getlist("rule"):
@@ -149,11 +141,11 @@ def prepare_table(request, key, columns, records, *, pagination=None, legacy=Non
     needle = search.casefold()
     for obj, cells in records:
         values = tuple(_value(cell) for cell in cells)
-        if needle and not any(needle in _text(value).casefold() for value in values):
+        if pagination is None and needle and not any(needle in _text(value).casefold() for value in values):
             continue
-        if all(_matches(values[indices[field]], op, value) for field, op, value in filters):
+        if pagination is not None or all(_matches(values[indices[field]], op, value) for field, op, value in filters):
             matches.append((obj, values))
-    if sort in indices:
+    if pagination is None and sort in indices:
         matches.sort(key=lambda entry: _ordered(entry[1][indices[sort]]), reverse=descending)
     if pagination is None:
         limit = min(100, max(1, _positive_int(params.get("limit") if active else None, 25)))

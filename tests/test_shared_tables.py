@@ -64,3 +64,54 @@ def test_other_tables_and_unknown_fields_keep_their_defaults():
     assert "table_q" not in other.request.url.query
     request = _request(field=["internal", "score"], op=["contains", "eq"], value=["hidden", "9"])
     assert prepare_table(request, "sample", FIELDS, ROWS).rows == ["one"]
+
+
+def test_sql_filters_and_orders_before_limit_and_exports_in_batches():
+    import asyncio
+
+    from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine, select
+    from sqlalchemy.orm import Session
+
+    from app.web.sql_tables import export_select, filtered_select, page
+
+    engine = create_engine("sqlite://")
+    people = Table(
+        "people", MetaData(), Column("id", Integer, primary_key=True), Column("city", String), Column("years", Integer)
+    )
+    people.metadata.create_all(engine)
+    with Session(engine) as db:
+        db.execute(people.insert(), [dict(city="Lagos" if i % 2 else "Abuja", years=i) for i in range(10000)])
+        fields = {"city": people.c.city, "years": people.c.years}
+        req = _request(table_q="LAG", field=["years"], op=["gte"], value=["1000"], sort="years", direction="desc")
+        stmt = filtered_select(req, "sample", select(people), fields, people.c.id)
+        limited, pagination = page(db, stmt, 10, 10)
+        assert pagination["total"] == 4500
+        assert "LIMIT" in str(limited) and "OFFSET" in str(limited)
+        assert [r.years for r in db.execute(limited)] == list(range(9979, 9959, -2))
+        response = export_select(db, stmt, fields, ["City", "Years"])
+
+    async def collect():
+        return "".join([part async for part in response.body_iterator])
+
+    assert len(asyncio.run(collect()).splitlines()) == 4501
+
+
+def test_application_registry_covers_profile_and_excludes_private_data():
+    from app.web.applications import _applicant_fields
+
+    fields = _applicant_fields()
+    assert {
+        "city",
+        "state",
+        "highest_qualification",
+        "field_of_study",
+        "years_experience",
+        "current_role",
+        "has_device",
+        "has_internet",
+        "can_work_at_height",
+        "available_from",
+        "email",
+        "phone",
+    } <= fields.keys()
+    assert not {"assessment_answers", "assessment_token_hash", "onboarding_token_hash"} & fields.keys()
