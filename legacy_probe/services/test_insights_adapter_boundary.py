@@ -43,12 +43,27 @@ def _render(name, **context):
         autoescape=select_autoescape(("html", "xml")),
         loader=ChoiceLoader(
             [
-                DictLoader({"base.html": "{% block content %}{% endblock %}"}),
+                DictLoader(
+                    {
+                        "components/table_macros.html": (
+                            "{% macro table_pagination(request, page, label, sizes, params) %}{% endmacro %}"
+                        ),
+                        "base.html": "{% block content %}{% endblock %}",
+                    }
+                ),
                 FileSystemLoader(Path(__file__).resolve().parents[2] / "templates"),
             ]
         ),
     )
     env.filters.update(localtime=to_local, datefmt=_datefmt, elapsed=_elapsed)
+    from functools import partial
+
+    from fastapi import Request
+
+    from app.web.tables import prepare_table
+
+    request = Request({"type": "http", "path": "/", "headers": [], "query_string": b""})
+    env.globals.update(data_table=partial(prepare_table, request), current_person=None)
     return env.get_template(name).render(**context)
 
 

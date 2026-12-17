@@ -52,7 +52,8 @@ def _allow(a, slug=None):
 def _render(a, limit=6, offset=0):
     request = make_request(a.tenant, a.token)
     account = require_teaching_access(request, require_web_user(request, a.db), a.db)
-    return routes.teaching_home(request, account, a.db, limit=limit, offset=offset)
+    request.scope["query_string"] = f"limit={limit}&offset={offset}".encode()
+    return routes.teaching_home(request, account, a.db)
 
 
 def test_teaching_directory_exact_active_counts_paging_and_foreign_tenant(current_account, tenant_b):
@@ -108,13 +109,16 @@ def test_teaching_directory_exact_active_counts_paging_and_foreign_tenant(curren
     assert foreign.id not in {row["cohort"].id for row in rows}
     assert {c.id for c in cohorts}.issubset({row["cohort"].id for row in rows})
     page = _render(a, limit=2, offset=2)
-    assert [row["cohort"].id for row in page.context["cohorts"]] == [row["cohort"].id for row in rows[2:4]]
-    assert _render(a, limit=2, offset=100000).context["cohorts"] == []
+    stale = _render(a, limit=2, offset=100000)
+    for i, row in enumerate(rows):
+        link = f"/instructor/cohorts/{row['cohort'].id}".encode()
+        assert (link in page.body) == (2 <= i < 4)
+        assert link not in stale.body
     assert b"Teaching home" in first.body and b"Quick links" in first.body
     assert f"/instructor/cohorts/{cohorts[0].id}".encode() in first.body
     assert b"/instructor/reports" in first.body
     assert a.db.get_transaction() is root
-    assert page.context["pagination"]["total"] == len(rows)
+    assert b"offset=4" in page.body and b"offset=0" in page.body
 
 
 def test_custom_teaching_roles_live_empty_deny_and_revoked_grant(current_account):

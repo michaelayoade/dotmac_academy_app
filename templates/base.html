@@ -36,6 +36,9 @@
   <main id="main-content" class="mx-auto max-w-3xl px-6 py-10 sm:py-12">
 {% endif %}
 
+        {% if action_notice %}
+        <div role="status" class="card mb-4 border-brand-300 bg-brand-50 p-4 text-sm font-medium text-ink">{{ action_notice | e }}</div>
+        {% endif %}
         {% block content %}{% endblock %}
 
 {% if current_person %}
@@ -53,6 +56,7 @@
   {% include "components/toasts.html" %}
   <script src="/static/csrf.js?v=2"></script>
   <script src="/static/academy.js?v=2"></script>
+  <script src="/static/academy-tables.js?v=1" defer></script>
   {% if lifecycle_page %}<script src="/static/lifecycle.js?v=2"></script>{% endif %}
 </body>
 </html>

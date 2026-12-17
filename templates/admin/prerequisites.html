@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Prerequisite requests — {{ branding_name }}{% endblock %}
+{% block content %}
+<p class="page-eyebrow">Admin</p>
+<h1 class="page-title">Prerequisite requests</h1>
+<p class="page-intro">Approval enrolls the student in the required course. They still need to complete it to unlock their next course.</p>
+<nav class="mt-4 flex gap-3">
+  <a class="btn-secondary" href="/admin/applications/prerequisites">Pending</a>
+  <a class="btn-secondary" href="/admin/applications/prerequisites?history=true">Decision history</a>
+</nav>
+{% if history %}
+{% for item in decisions %}
+{% set student = students.get(item.person_id) %}
+<article class="card mt-4 p-5">
+  <h2 class="text-lg font-medium">{{ item.required }} · {{ item.status | capitalize }}</h2>
+  <p>{{ student.email if student else 'Account unavailable' }} · Required for {{ item.source }} · {{ item.reviewed_at.strftime('%d %b %Y') }}</p>
+  {% if item.rejection_reason %}<p>{{ item.rejection_reason }}</p>{% endif %}
+</article>
+{% else %}<p class="mt-4">No decisions on this page.</p>{% endfor %}
+{% if offset %}<a class="btn-secondary" href="?history=true&amp;offset={{ [0, offset-25] | max }}">Previous</a>{% endif %}
+{% if more %}<a class="btn-secondary" href="?history=true&amp;offset={{ offset+25 }}">Next</a>{% endif %}
+{% else %}
+{% for item in requests %}
+{% set student = students.get(item.person_id) %}
+<article class="card mt-4 p-5">
+  <h2 class="text-lg font-medium">{{ item.required }}</h2>
+  <p>Required for {{ item.source }}</p>
+  <p class="mt-2 text-sm text-ink-soft">
+    {% if student %}{{ student.first_name }} {{ student.last_name }} · {{ student.email }}{% else %}Account unavailable{% endif %}
+    · {{ item.requested_at.strftime('%d %b %Y') }}
+  </p>
+  <div class="mt-4 flex flex-wrap gap-3">
+    {% for decision in ['approve', 'reject'] %}
+    <form hx-post="/admin/applications/prerequisites/{{ item.id }}/{{ decision }}" hx-swap="none">
+      {% if decision == "reject" %}<label>Reason for the student (optional) <input type="text" name="reason" maxlength="500"></label>{% endif %}
+      <button type="submit" class="{{ 'btn-primary' if decision == 'approve' else 'btn-secondary' }}">{{ decision | capitalize }}</button>
+    </form>
+    {% endfor %}
+  </div>
+</article>
+{% else %}
+<p class="card mt-6 p-6">No requests awaiting review.</p>
+{% endfor %}
+{% endif %}
+{% endblock %}

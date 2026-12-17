@@ -81,4 +81,4 @@ def override(
         reason=reason,
     )
     # No db.commit() here — get_db commits after the response is returned.
-    return hx_redirect(request, "/instructor/labs")
+    return hx_redirect(request, "/instructor/labs", message="Lab override saved.")

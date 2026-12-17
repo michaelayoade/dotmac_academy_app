@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from app.api.deps import get_db
 from app.services.exceptions import BadRequestError
 from app.web import lifecycle
+from app.web.applications import ApplicationPageQuery
 from app.web.templating import templates
 from tests.issue2_wave1_fixtures import app_client  # noqa: F401
 
@@ -205,13 +206,28 @@ def test_shared_pagination_recovers_stale_offsets_and_preserves_filters(total, o
     rendered = templates.TemplateResponse(
         request,
         "admin/applications.html",
-        {"pagination": page, "metrics": {}, "applicants": [], "selected_status": "pending"},
+        {
+            "pagination": page,
+            "metrics": {},
+            "application_records": [],
+            "application_columns": [],
+            "statuses": (),
+            "filters": ApplicationPageQuery(status="pending", limit=10),
+            "filter_params": (("status", "pending"),),
+        },
     ).body.decode()
     assert page["offset"] == 100 and page["page_start"] == page["page_end"] == 0
     document = Document(rendered)
     link = document.one("a", **{"aria-label": "Previous page"})
     assert f"offset={previous}" in link["href"] and "status=pending" in link["href"]
-    document.one("input", name="status", value="pending")
+    # The search and page-size forms independently preserve the legacy filter.
+    assert (
+        sum(
+            tag == "input" and attrs.get("name") == "status" and attrs.get("value") == "pending"
+            for tag, attrs in document.elements
+        )
+        == 2
+    )
     assert 'aria-current="page"' not in rendered
 
 
@@ -239,7 +255,15 @@ def test_shared_pagination_valid_window_keeps_navigation_and_filter(app_client):
     response = templates.TemplateResponse(
         request,
         "admin/applications.html",
-        {"pagination": page, "metrics": {}, "applicants": [], "selected_status": "pending"},
+        {
+            "pagination": page,
+            "metrics": {},
+            "application_records": [],
+            "application_columns": [],
+            "statuses": (),
+            "filters": ApplicationPageQuery(status="pending", limit=10),
+            "filter_params": (("status", "pending"),),
+        },
     )
     document = Document(response.body.decode())
     assert (page["page_start"], page["page_end"], page["current_page"]) == (11, 20, 2)
@@ -247,7 +271,14 @@ def test_shared_pagination_valid_window_keeps_navigation_and_filter(app_client):
     next_page = document.one("a", **{"aria-label": "Next page"})["href"]
     assert "offset=20" in next_page and "status=pending" in next_page
     document.one("span", **{"aria-current": "page"})
-    document.one("input", name="status", value="pending")
+    # The search and page-size forms independently preserve the legacy filter.
+    assert (
+        sum(
+            tag == "input" and attrs.get("name") == "status" and attrs.get("value") == "pending"
+            for tag, attrs in document.elements
+        )
+        == 2
+    )
 
 
 @pytest.mark.parametrize("convention", ["new-positional", "old-positional", "new-keyword", "old-keyword"])

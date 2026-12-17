@@ -18,7 +18,7 @@ from uuid import UUID
 
 import dotmac_learning as learning
 from dotmac_learning.participation_models import Cohort, CohortTrack, Track
-from sqlalchemy import func, or_, select
+from sqlalchemy import column, func, or_, select, table
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -104,6 +104,17 @@ def _apply_profile(applicant: Applicant, profile: dict | None) -> None:
             setattr(applicant, f, v)
 
 
+def intake_cohort():
+    """Only regular cohorts may be offered for application or reassignment."""
+    internal = table("prerequisite_placements", column("tenant_id"), column("cohort_id"), schema="public")
+    return (
+        ~select(internal.c.cohort_id)
+        .where(internal.c.tenant_id == Cohort.tenant_id, internal.c.cohort_id == Cohort.id)
+        .correlate(Cohort)
+        .exists()
+    )
+
+
 def submit_application(
     db: Session,
     *,
@@ -145,7 +156,7 @@ def submit_application(
             .where(Track.status == "active")
             .where(CohortTrack.cohort_id == cohort_id)
             .where(CohortTrack.status == "active")
-            .where(Cohort.status == "active")
+            .where(Cohort.status == "active", intake_cohort())
         ).first()
         if selected_track is None:
             raise BadRequestError("That training track is not open for the selected cohort.")
@@ -264,8 +275,7 @@ def submit_external_application(
     return applicant, created is not None
 
 
-def list_applicants(
-    db: Session,
+def applicant_select(
     *,
     status: str | None = None,
     cohort_id: UUID | None = None,
@@ -274,9 +284,7 @@ def list_applicants(
     applied_to: date | None = None,
     rank_by_score: bool = False,
     include_invalid: bool = False,
-    limit: int | None = None,
-    offset: int = 0,
-) -> list[Applicant]:
+):
     """List applicants (RLS scopes to the current tenant).
 
     ``cohort_id`` filters to one intake's candidates; ``rank_by_score`` orders
@@ -314,6 +322,32 @@ def list_applicants(
         stmt = stmt.order_by(Applicant.assessment_score.desc().nullslast(), Applicant.created_at.desc())
     else:
         stmt = stmt.order_by(Applicant.applied_on.desc(), Applicant.created_at.desc())
+    stmt = stmt.order_by(Applicant.id)
+    return stmt
+
+
+def list_applicants(
+    db: Session,
+    *,
+    status: str | None = None,
+    cohort_id: UUID | None = None,
+    search: str | None = None,
+    applied_from: date | None = None,
+    applied_to: date | None = None,
+    rank_by_score: bool = False,
+    include_invalid: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Applicant]:
+    stmt = applicant_select(
+        status=status,
+        cohort_id=cohort_id,
+        search=search,
+        applied_from=applied_from,
+        applied_to=applied_to,
+        rank_by_score=rank_by_score,
+        include_invalid=include_invalid,
+    )
     if limit is not None:
         stmt = stmt.limit(limit).offset(offset)
     return list(db.scalars(stmt).all())
@@ -373,7 +407,7 @@ def active_intake_choices(db: Session, *, tenant_id: UUID) -> list[dict[str, obj
             (Track.tenant_id == CohortTrack.tenant_id) & (Track.id == CohortTrack.track_id),
         )
         .where(Cohort.tenant_id == tenant_id)
-        .where(Cohort.status == "active")
+        .where(Cohort.status == "active", intake_cohort())
         .where(CohortTrack.status == "active")
         .where(Track.status == "active")
         .order_by(Track.name, Cohort.name)
@@ -414,7 +448,7 @@ def _active_intake_track(
         .where(Track.status == "active")
         .where(CohortTrack.cohort_id == cohort_id)
         .where(CohortTrack.status == "active")
-        .where(Cohort.status == "active")
+        .where(Cohort.status == "active", intake_cohort())
     ).first()
 
 

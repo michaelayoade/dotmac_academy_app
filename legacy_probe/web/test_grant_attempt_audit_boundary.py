@@ -64,7 +64,7 @@ def _setup(monkeypatch, *, activity_missing=False, uncapped=False):
     monkeypatch.setattr(instructor, "_assessment_course_ids", course_ids)
     monkeypatch.setattr(instructor, "_assessment_person_ids_for_course", person_ids)
     monkeypatch.setattr(kernel_audit, "host_application_or_none", lambda: "academy.installed.test")
-    monkeypatch.setattr(instructor, "hx_redirect", lambda request, url: ("redirect", url))
+    monkeypatch.setattr(instructor, "hx_redirect", lambda request, url, *, message: ("redirect", url))
     return session, tenant_id, person, target_id, activity_id, request
 
 
@@ -108,7 +108,7 @@ def test_authenticated_dependency_and_installed_host_own_grant_context(monkeypat
 
 
 def test_uninstalled_host_refuses_before_grant_and_is_not_a_reason_error(monkeypatch):
-    session, tenant_id, person, target_id, activity_id, request = _setup(monkeypatch)
+    session, _tenant_id, person, target_id, activity_id, request = _setup(monkeypatch)
     monkeypatch.setattr(kernel_audit, "host_application_or_none", lambda: None)
     monkeypatch.setattr(
         learning,
@@ -129,7 +129,7 @@ def test_uninstalled_host_refuses_before_grant_and_is_not_a_reason_error(monkeyp
 
 @pytest.mark.parametrize(("missing", "uncapped", "status"), [(True, False, 404), (False, True, 400)])
 def test_existing_http_guards_precede_attribution_and_writer(monkeypatch, missing, uncapped, status):
-    session, tenant_id, person, target_id, activity_id, request = _setup(
+    session, _tenant_id, person, target_id, activity_id, request = _setup(
         monkeypatch, activity_missing=missing, uncapped=uncapped
     )
     monkeypatch.setattr(
@@ -158,7 +158,7 @@ def test_existing_http_guards_precede_attribution_and_writer(monkeypatch, missin
 
 
 def test_required_grant_reason_error_keeps_existing_http_mapping(monkeypatch):
-    session, tenant_id, person, target_id, activity_id, request = _setup(monkeypatch)
+    session, _tenant_id, person, target_id, activity_id, request = _setup(monkeypatch)
 
     def owner(*args, **kw):
         raise ValueError("a grant must record why it was given")

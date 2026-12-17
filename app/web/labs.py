@@ -56,6 +56,7 @@ from app.web.console_proxy import (
     safe_subpath,
     should_rewrite_webfig_body,
 )
+from app.web.responses import with_notice
 from app.web.templating import templates
 
 logger = logging.getLogger(__name__)
@@ -618,6 +619,7 @@ def lab_launch(
     # renders instructions interpolated with the real seed instead of the
     # pre-launch placeholder.
     resp.headers["HX-Refresh"] = "true"
+    with_notice(request, resp, f"/labs/{activity_id}", "Lab requested.")
     return resp
 
 
