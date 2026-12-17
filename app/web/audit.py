@@ -20,7 +20,7 @@ from sqlalchemy import String, case, cast, func
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_tenant
-from app.services.api_identity_reads import audit_actor_email, audit_event_select, existing_people
+from app.services.api_identity_reads import audit_actor_email, audit_event_select, existing_people, web_audit_view
 from app.services.web_auth import require_web_role
 from app.web.sql_tables import export_mode, export_select, filtered_select, page
 from app.web.templating import templates
@@ -84,7 +84,7 @@ def audit_log(
         )
     stmt, pagination = page(db, stmt, limit, offset)
     records = db.execute(stmt.add_columns(email)).all()
-    events = [event for event, _ in records]
+    events = [web_audit_view(event) for event, _ in records]
     actor_map = {event.actor_party_id: address for event, address in records if address is not None}
 
     return templates.TemplateResponse(

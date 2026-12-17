@@ -24,6 +24,7 @@ from app.api.deps import get_db, require_tenant
 from app.models.email_outbox import EmailOutbox
 from app.models.reminder import EVENT_KINDS, ReminderLog
 from app.services import reminders as reminders_service
+from app.services.api_identity_reads import ApiPersonView
 from app.services.identity import AcademyCurrentAccount
 from app.services.product_admin_access import require_reminders_admin_access
 from app.web.sql_tables import export_mode, export_select, filtered_select, page
@@ -47,7 +48,7 @@ def reminders_history(
 ) -> HTMLResponse:
     tenant = require_tenant(request)
     stmt = (
-        select(ReminderLog, Party, EmailOutbox)
+        select(ReminderLog, Party.id, Party.email, PartyPerson.first_name, PartyPerson.last_name, EmailOutbox)
         .select_from(ReminderLog)
         .join(
             Party,
@@ -114,8 +115,8 @@ def reminders_history(
         )
     stmt, pagination = page(db, stmt, limit, offset)
     records = db.execute(stmt).all()
-    rows = [(log, party) for log, party, _ in records]
-    delivery = {log.outbox_key: outbox for log, _, outbox in records if outbox is not None}
+    rows = [(log, ApiPersonView(pid, address, first, last)) for log, pid, address, first, last, _ in records]
+    delivery = {log.outbox_key: outbox for log, *_, outbox in records if outbox is not None}
 
     def reminder_count(status_value: str | None = None) -> int:
         stmt = select(func.count()).select_from(ReminderLog).where(ReminderLog.tenant_id == tenant.id)

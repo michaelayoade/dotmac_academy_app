@@ -118,20 +118,24 @@ def audit_actor_email(tenant_id):
     )
 
 
+def web_audit_view(row: AuditEvent) -> WebAuditView:
+    return WebAuditView(
+        row.id,
+        row.actor_type,
+        row.actor_id,
+        row.actor_label,
+        row.actor_party_id,
+        row.action,
+        row.entity_type,
+        row.entity_id,
+        deepcopy(row.details),
+        row.created_at,
+    )
+
+
 def list_web_audit_events(db, *, tenant_id, action=None, actor_party_id=None, limit=100, offset=0):
     return [
-        WebAuditView(
-            row.id,
-            row.actor_type,
-            row.actor_id,
-            row.actor_label,
-            row.actor_party_id,
-            row.action,
-            row.entity_type,
-            row.entity_id,
-            deepcopy(row.details),
-            row.created_at,
-        )
+        web_audit_view(row)
         for row in _audit_rows(
             db, tenant_id=tenant_id, action=action, actor_party_id=actor_party_id, limit=limit, offset=offset
         )
