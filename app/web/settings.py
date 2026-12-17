@@ -128,7 +128,12 @@ def settings_save(
             "admin/_settings_save_result.html",
             {"request": request, "cfg": _display_config(cfg), "saved": True},
         )
-    return with_notice(RedirectResponse("/admin/settings", status_code=status.HTTP_303_SEE_OTHER), "Settings saved.")
+    return with_notice(
+        request,
+        RedirectResponse("/admin/settings", status_code=status.HTTP_303_SEE_OTHER),
+        "/admin/settings",
+        "Settings saved.",
+    )
 
 
 @router.post("/settings/test-email", response_class=HTMLResponse)

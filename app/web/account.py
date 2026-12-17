@@ -150,7 +150,7 @@ def avatar_upload(
         return _flash(request, False, str(exc))
     resp = _flash(request, True, "Photo updated.")
     resp.headers["HX-Refresh"] = "true"
-    with_notice(resp, "Photo updated.")
+    with_notice(request, resp, "/account", "Photo updated.")
     return resp
 
 

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content_width %}max-w-5xl{% endblock %}
+{% from "components/academy_table.html" import table_controls, table_pages with context %}
 {% block title %}{{ cohort.name }} — Dashboard{% endblock %}
 {% block content %}
 <p class="page-eyebrow">Cohort dashboard</p>
@@ -7,8 +8,15 @@
 <p class="page-intro">Completion and at-risk learners across this cohort's offered courses.</p>
 
 {% if rows %}
+{% set table_columns = [('name', 'Name'), ('email', 'Email'), ('completion', 'Completion (%)'), ('status', 'Status')] %}
+{% set table_records = [] %}
+{% for r in rows %}
+  {% set _ = table_records.append(((r), (r.name, r.email, r.completion_pct * 100, 'At risk' if r.at_risk else 'On track'))) %}
+{% endfor %}
+{% set table = data_table('cohort-dashboard', table_columns, table_records) %}
+{{ table_controls(table, current_person) }}
 <div class="card table-frame mt-10" role="region" aria-label="Cohort dashboard table; scroll horizontally to see all columns" tabindex="0">
-  <table class="data-table">
+  <table id="data-table-{{ table.key }}" class="data-table">
     <thead>
       <tr class="border-b border-sand-300 bg-sand-200/60 text-left text-xs uppercase tracking-wider text-ink-soft">
         <th scope="col" class="p-3.5 font-semibold">Name</th>
@@ -18,7 +26,7 @@
       </tr>
     </thead>
     <tbody class="divide-y divide-sand-200">
-      {% for r in rows %}
+      {% for r in table.rows %}
       <tr class="align-top transition-colors hover:bg-sand-100{% if r.at_risk %} bg-clay-50{% endif %}">
         <td class="p-3.5 font-medium text-ink">{{ r.name }}</td>
         <td class="p-3.5 text-ink">{{ r.email }}</td>
@@ -35,6 +43,7 @@
     </tbody>
   </table>
 </div>
+{{ table_pages(table, 'students') }}
 {% else %}
 <div class="card mt-10 p-10 text-center text-ink-soft">No learners enrolled.</div>
 {% endif %}

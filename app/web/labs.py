@@ -619,7 +619,7 @@ def lab_launch(
     # renders instructions interpolated with the real seed instead of the
     # pre-launch placeholder.
     resp.headers["HX-Refresh"] = "true"
-    with_notice(resp, "Lab requested.")
+    with_notice(request, resp, f"/labs/{activity_id}", "Lab requested.")
     return resp
 
 

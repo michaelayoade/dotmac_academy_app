@@ -4,13 +4,14 @@ from uuid import UUID, uuid4
 
 import dotmac_learning as learning
 from dotmac_learning.models import Course
-from dotmac_learning.participation_models import Cohort
+from dotmac_learning.participation_models import Cohort, Enrollment
 from fastapi import HTTPException, Request
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.services.api_identity_reads import existing_people, get_person
 from app.services.entitlements import open_course_ids, unmet_prerequisites
+from app.services.notifications import notify
 from app.services.roster import bulk_enroll
 from app.services.tracks import create_cohort_track, list_cohort_tracks
 
@@ -83,9 +84,9 @@ def _placement(db, tenant_id, course):
     db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": course.id.int >> 65})
     previous = db.execute(
         text("""
-        SELECT cohort_id,track_id FROM public.prerequisite_requests
-        WHERE tenant_id=:tenant AND required_id=:required AND cohort_id IS NOT NULL
-        ORDER BY reviewed_at DESC LIMIT 1
+        SELECT cohort_id,track_id FROM public.prerequisite_placements
+        WHERE tenant_id=:tenant AND required_id=:required
+        ORDER BY created_at DESC LIMIT 1
     """),
         {"tenant": tenant_id, "required": course.id},
     ).first()
@@ -107,17 +108,28 @@ def _placement(db, tenant_id, course):
     (cohort,) = (obj for obj in db.new if isinstance(obj, Cohort) and obj not in before)
     db.flush()
     track = create_cohort_track(db, tenant_id=tenant_id, cohort_id=cohort.id, name=name, course_ids=[course.id])
+    db.execute(
+        text("""INSERT INTO public.prerequisite_placements (tenant_id,cohort_id,track_id,required_id)
+                       VALUES (:tenant,:cohort,:track,:course)"""),
+        {"tenant": tenant_id, "cohort": cohort.id, "track": track.id, "course": course.id},
+    )
     return cohort.id, track.id
 
 
-def review(db: Session, request: Request, tenant_id: UUID, actor_id: UUID, request_id: UUID, decision: str):
+def review(
+    db: Session, request: Request, tenant_id: UUID, actor_id: UUID, request_id: UUID, decision: str, reason: str = ""
+):
+    reason = reason.strip() if decision == "reject" else ""
+    if len(reason) > 500:
+        raise HTTPException(400, "The rejection reason must be at most 500 characters.")
     if decision not in ("approve", "reject"):
         raise HTTPException(400, "Choose approve or reject.")
     params = {"tenant": tenant_id, "id": request_id}
     row = db.execute(
         text("""
-        SELECT person_id,source_id,required_id FROM public.prerequisite_requests
-        WHERE tenant_id=:tenant AND id=:id AND status='pending' FOR UPDATE
+        SELECT r.person_id,r.source_id,r.required_id,c.title,c.slug FROM public.prerequisite_requests r
+        JOIN mod_learning.courses c ON c.tenant_id=r.tenant_id AND c.id=r.required_id
+        WHERE r.tenant_id=:tenant AND r.id=:id AND r.status='pending' FOR UPDATE OF r
     """),
         params,
     ).first()
@@ -134,23 +146,70 @@ def review(db: Session, request: Request, tenant_id: UUID, actor_id: UUID, reque
                 raise HTTPException(409, "The student needs an account email before enrollment.")
             cohort_id, track_id = _placement(db, tenant_id, courses[row.required_id])
             bulk_enroll(
-                db, request=request, tenant_id=tenant_id, cohort_id=cohort_id, track_id=track_id, emails=[student.email]
+                db,
+                request=request,
+                tenant_id=tenant_id,
+                cohort_id=cohort_id,
+                track_id=track_id,
+                emails=[student.email],
+                student_only=True,
             )
-            if row.required_id not in open_course_ids(db, tenant_id=tenant_id, person_id=row.person_id):
+            enrolled = db.scalar(
+                select(Enrollment.id).where(
+                    Enrollment.tenant_id == tenant_id,
+                    Enrollment.cohort_id == cohort_id,
+                    Enrollment.person_id == row.person_id,
+                    Enrollment.track_id == track_id,
+                    Enrollment.role_in_cohort == "student",
+                    Enrollment.status == "active",
+                )
+            )
+            if not enrolled or row.required_id not in open_course_ids(db, tenant_id=tenant_id, person_id=row.person_id):
                 raise HTTPException(
                     409,
                     "Enrollment did not open the prerequisite. Check the student's account and course availability.",
                 )
     db.execute(
         text("""
-        UPDATE public.prerequisite_requests SET status=:status, reviewed_by=:actor, reviewed_at=now(),
+        UPDATE public.prerequisite_requests SET status=:status, reviewed_by=:actor, reviewed_at=clock_timestamp(),
+            rejection_reason=:reason,
             cohort_id=:cohort, track_id=:track WHERE tenant_id=:tenant AND id=:id
     """),
         {
             **params,
             "status": "approved" if decision == "approve" else "rejected",
             "actor": actor_id,
+            "reason": reason or None,
             "cohort": cohort_id,
             "track": track_id,
         },
     )
+
+    approved = decision == "approve"
+    notify(
+        db,
+        tenant_id=tenant_id,
+        person_id=row.person_id,
+        kind="prerequisite_decision",
+        title="Prerequisite request approved" if approved else "Prerequisite request rejected",
+        body=f"You are enrolled in {row.title}."
+        if approved
+        else f"Your request for {row.title} was rejected. {reason}".strip(),
+        link=f"/courses/{row.slug}" if approved else "/courses",
+    )
+
+
+def history(db: Session, tenant_id: UUID, offset: int):
+    rows = db.execute(
+        text("""
+        SELECT r.person_id,r.reviewed_at,r.status,r.rejection_reason,c.title AS required,s.title AS source
+        FROM public.prerequisite_requests r
+        JOIN mod_learning.courses c ON c.tenant_id=r.tenant_id AND c.id=r.required_id
+        JOIN mod_learning.courses s ON s.tenant_id=r.tenant_id AND s.id=r.source_id
+        WHERE r.tenant_id=:tenant AND r.status<>'pending'
+        ORDER BY r.reviewed_at DESC,r.id LIMIT 26 OFFSET :offset
+    """),
+        {"tenant": tenant_id, "offset": offset},
+    ).all()
+    people = existing_people(db, tenant_id=tenant_id, person_ids={row.person_id for row in rows}) if rows else []
+    return {"decisions": rows[:25], "more": len(rows) > 25, "offset": offset, "students": {p.id: p for p in people}}

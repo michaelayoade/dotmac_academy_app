@@ -218,7 +218,14 @@ def test_shared_pagination_recovers_stale_offsets_and_preserves_filters(total, o
     document = Document(rendered)
     link = document.one("a", **{"aria-label": "Previous page"})
     assert f"offset={previous}" in link["href"] and "status=pending" in link["href"]
-    document.one("input", name="status", value="pending")
+    # The search and page-size forms independently preserve the legacy filter.
+    assert (
+        sum(
+            tag == "input" and attrs.get("name") == "status" and attrs.get("value") == "pending"
+            for tag, attrs in document.elements
+        )
+        == 2
+    )
     assert 'aria-current="page"' not in rendered
 
 
@@ -260,7 +267,14 @@ def test_shared_pagination_valid_window_keeps_navigation_and_filter(app_client):
     next_page = document.one("a", **{"aria-label": "Next page"})["href"]
     assert "offset=20" in next_page and "status=pending" in next_page
     document.one("span", **{"aria-current": "page"})
-    document.one("input", name="status", value="pending")
+    # The search and page-size forms independently preserve the legacy filter.
+    assert (
+        sum(
+            tag == "input" and attrs.get("name") == "status" and attrs.get("value") == "pending"
+            for tag, attrs in document.elements
+        )
+        == 2
+    )
 
 
 @pytest.mark.parametrize("convention", ["new-positional", "old-positional", "new-keyword", "old-keyword"])

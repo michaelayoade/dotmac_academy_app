@@ -13,15 +13,16 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from dotmac_kernel.audit import AuditEvent
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
+from sqlalchemy import String, case, cast, func
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_tenant
-from app.services.api_identity_reads import count_audit_events, existing_people
-from app.services.audit import list_events
+from app.services.api_identity_reads import audit_actor_email, audit_event_select, existing_people
 from app.services.web_auth import require_web_role
-from app.web.pagination import pagination_context
+from app.web.sql_tables import export_mode, export_select, filtered_select, page
 from app.web.templating import templates
 
 router = APIRouter(
@@ -36,7 +37,7 @@ def audit_log(
     db: Session = Depends(get_db),
     action: str | None = Query(None),
     actor_email: str | None = Query(None),
-    limit: int = Query(10, ge=1, le=50),
+    limit: int = Query(25, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ) -> HTMLResponse:
     """Render the admin audit-log viewer with optional action/actor filters."""
@@ -53,30 +54,38 @@ def audit_log(
         else:
             actor_not_found = True
 
-    events = (
-        []
-        if actor_not_found
-        else list_events(
+    e = AuditEvent
+    email = audit_actor_email(tenant.id)
+    fields = {
+        "time": e.created_at,
+        "actor": func.coalesce(
+            e.actor_label, case(((e.actor_type == "system") | e.actor_id.is_(None), "System"), else_="Unknown actor")
+        ),
+        "actor_type": e.actor_type,
+        "actor_email": email,
+        "actor_id": func.coalesce(e.actor_id, cast(e.actor_party_id, String)),
+        "action": e.action,
+        "entity_type": e.entity_type,
+        "entity_id": e.entity_id,
+        "details": e.details,
+    }
+    stmt = audit_event_select(tenant.id, action=action or None, actor_party_id=filter_actor_id).order_by(
+        e.created_at.desc(), e.id
+    )
+    if actor_not_found:
+        stmt = stmt.where(False)
+    stmt = filtered_select(request, "audit", stmt, fields, e.id)
+    if export_mode(request, "audit"):
+        return export_select(
             db,
-            tenant_id=tenant.id,
-            limit=limit,
-            offset=offset,
-            action=action or None,
-            actor_person_id=filter_actor_id,
+            stmt,
+            fields,
+            ["Time", "Actor", "Actor type", "Actor email", "Actor ID", "Action", "Entity type", "Entity ID", "Details"],
         )
-    )
-    total = (
-        0
-        if actor_not_found
-        else count_audit_events(db, tenant_id=tenant.id, action=action or None, actor_party_id=filter_actor_id)
-    )
-
-    # Current email is optional enrichment, never the stored forensic actor.
-    person_ids = {e.actor_party_id for e in events if e.actor_party_id is not None}
-    actor_map: dict[UUID, str] = {}
-    if person_ids:
-        people = existing_people(db, tenant_id=tenant.id, person_ids=person_ids)
-        actor_map = {p.id: p.email for p in people}
+    stmt, pagination = page(db, stmt, limit, offset)
+    records = db.execute(stmt.add_columns(email)).all()
+    events = [event for event, _ in records]
+    actor_map = {event.actor_party_id: address for event, address in records if address is not None}
 
     return templates.TemplateResponse(
         request,
@@ -87,6 +96,6 @@ def audit_log(
             "actor_map": actor_map,
             "action_filter": action or "",
             "actor_email_filter": actor_email or "",
-            "pagination": pagination_context(total=total, limit=limit, offset=offset),
+            "pagination": pagination,
         },
     )

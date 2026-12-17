@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from urllib.parse import unquote
 
 from dotmac_kernel.templating import render
 
 from app.services.localtime import academy_tz_label, to_local
 from app.ui import template_globals
 from app.web.context import nav_context
-from app.web.responses import NOTICE
+from app.web.responses import notices_for
+from app.web.tables import prepare_table, table_csv
 
 
 def _datefmt(dt):
@@ -77,20 +77,33 @@ class _ProductTemplates:
             brand["name"] = navigation["branding_name"]
             brand["mark"] = brand["name"][:1]
             context["brand"] = brand
-        notice = None
+        notices = {}
         if (
             request.scope.get("method") == "GET"
             and not request.headers.get("HX-Request")
             and values.get("status_code", 200) == 200
+            and request.cookies
         ):
-            notice = request.cookies.get(NOTICE)
-            if notice:
-                context["action_notice"] = unquote(notice)
+            notices = notices_for(request)
+            if notices:
+                context["action_notice"] = " ".join(notices.values())
+        export = None
+
+        def data_table(key, columns, records, **options):
+            nonlocal export
+            view = prepare_table(request, key, columns, records, **options)
+            if view.export_rows is not None and request.method == "GET":
+                export = view
+            return view
+
+        context["data_table"] = data_table
         response = render(
             request, values["name"], context, status_code=values.get("status_code", 200), filters=_PRODUCT_FILTERS
         )
-        if notice:
-            response.delete_cookie(NOTICE)
+        if export is not None:
+            return table_csv(export)
+        for key in notices:
+            response.delete_cookie(key, path=request.url.path)
             response.headers["Cache-Control"] = "private, no-store"
         return response
 

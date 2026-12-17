@@ -1,0 +1,71 @@
+{% from "components/table_macros.html" import table_pagination %}
+
+{% macro filter_row(view, field="", op="contains", value="") %}
+<div class="flex flex-wrap items-end gap-2" data-filter-row>
+  <label>Field
+    <select name="field"><option value="">Choose field</option>
+      {% for key, label in view.columns %}<option value="{{ key }}" {% if key == field %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Operator
+    <select name="op">{% for key, label in view.operators.items() %}<option value="{{ key }}" {% if key == op %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  </label>
+  <label>Value <input type="text" name="value" value="{{ value }}"></label>
+  <button type="button" class="btn-ghost" data-remove-filter>Remove</button>
+</div>
+{% endmacro %}
+
+{% macro table_controls(view, person) %}
+<div class="px-3 py-3" data-table-controls data-table-key="{{ view.key }}" data-table-user="{{ person.id if person else '' }}">
+  <form action="{{ view.request.url.path }}" method="get" class="grid gap-2">
+    <input type="hidden" name="table" value="{{ view.key }}">
+    <input type="hidden" name="limit" value="{{ view.pagination.limit }}">
+    {% for name, value in view.legacy %}{% if value is not none and value != "" %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endif %}{% endfor %}
+    <div class="flex flex-wrap items-end gap-2">
+      <label>Search all records <input type="search" name="table_q" value="{{ view.search }}"></label>
+      <label>Sort by
+        <select name="sort">
+          <option value="">Default order</option>
+          {% for key, label in view.columns %}<option value="{{ key }}" {% if key == view.sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Direction
+        <select name="direction"><option value="asc">Ascending</option><option value="desc" {% if view.descending %}selected{% endif %}>Descending</option></select>
+      </label>
+      <button class="btn-primary" type="submit">Apply</button>
+      {% if view.search or view.filters or view.sort or view.legacy %}
+      <a class="btn-ghost" href="{{ view.clear_url }}">Reset search and filters</a>
+      {% endif %}
+      <a class="btn-ghost" href="{{ view.export_url }}">Export matching CSV</a>
+    </div>
+    <details {% if view.filters %}open{% endif %}>
+      <summary>Filters{% if view.filters %} ({{ view.filters | length }}){% endif %}</summary>
+      <p class="text-sm text-ink-soft">Use YYYY-MM-DD for dates. All filters must match.</p>
+      <div class="grid gap-2 py-2" data-table-filters>
+        {% for field, op, value in view.filters %}{{ filter_row(view, field, op, value) }}
+        {% else %}{{ filter_row(view) }}{% endfor %}
+      </div>
+      <template data-filter-template>{{ filter_row(view) }}</template>
+      <button class="btn-ghost" type="button" data-add-filter>Add filter</button>
+    </details>
+  </form>
+  {% if (view.search or view.filters) and not view.pagination.total %}<p role="status" class="text-ink-soft">No records match these filters.</p>{% endif %}
+  <details data-table-columns hidden>
+    <summary>Columns</summary>
+    <ol class="grid gap-1 py-2" data-column-options></ol>
+    <button class="btn-ghost" type="button" data-reset-columns>Reset columns</button>
+  </details>
+</div>
+{% endmacro %}
+
+{% macro table_pages(view, label) %}
+  {{ table_pagination(view.request, view.pagination, label, view.page_sizes, view.params) }}
+{% endmacro %}
+
+{% macro extra_headers(view) %}
+  {% for key, label, index in view.extras %}<th scope="col" data-column-key="{{ key }}" data-default-hidden hidden>{{ label }}</th>{% endfor %}
+{% endmacro %}
+
+{% macro extra_cells(view, row) %}
+  {% for key, label, index in view.extras %}<td hidden>{{ view.cell_values[row][index] }}</td>{% endfor %}
+{% endmacro %}

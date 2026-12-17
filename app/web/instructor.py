@@ -41,7 +41,7 @@ from dotmac_learning import create_cohort as create_learning_cohort
 from dotmac_learning.curriculum_models import Chapter
 from dotmac_learning.models import Activity, Course, CourseCompletion, Score, Submission
 from dotmac_learning.participation_models import Cohort, CourseOffering, Enrollment
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -91,7 +91,6 @@ from app.services.security import hash_token
 from app.services.settings_store import effective
 from app.services.web_auth import require_web_role, require_web_user
 from app.web.email_links import absolute_surface_link
-from app.web.pagination import pagination_context
 from app.web.responses import hx_redirect
 from app.web.templating import templates
 
@@ -391,8 +390,6 @@ def cohort_detail(
     request: Request,
     person: AcademyCurrentAccount = Depends(require_web_user),
     db: Session = Depends(get_db),
-    limit: int = Query(12, ge=1, le=100),
-    offset: int = Query(0, ge=0),
 ):
     """Dedicated cohort workspace with roster progress and curriculum detail."""
     tenant = require_tenant(request)
@@ -491,7 +488,6 @@ def cohort_detail(
     ]
     at_risk_count = sum(1 for row in active_rows if row["at_risk"])
     average_progress = sum(row["completion_pct"] for row in active_rows) / len(active_rows) if active_rows else 0.0
-    student_rows = student_rows_all[offset : offset + limit]
 
     # Facilitators are active nominations (#188), not instructor enrollments.
     # The template unpacks (assignment, person) pairs and reads only the
@@ -582,7 +578,7 @@ def cohort_detail(
         {
             "request": request,
             "cohort": cohort,
-            "students": student_rows,
+            "students": student_rows_all,
             "student_total": len(student_rows_all),
             "active_student_count": len(active_rows),
             "at_risk_count": at_risk_count,
@@ -590,7 +586,6 @@ def cohort_detail(
             "facilitators": facilitator_pairs,
             "course_rows": course_rows,
             "track_items": track_items,
-            "pagination": pagination_context(total=len(student_rows_all), limit=limit, offset=offset),
         },
     )
 
@@ -822,12 +817,12 @@ def enroll_student(
     enrolled = len(result["enrolled"])
     reactivated = len(result["reactivated"])
     already_active = len(result["already_active"])
-    summary = "1 student enrolled." if enrolled == 1 else f"{enrolled} students enrolled."
+    summary = ""
     if reactivated:
         summary += f" Reactivated {reactivated}."
     if already_active:
         summary += f" Already active: {already_active}."
-    notice = summary
+    notice = ("1 student enrolled." if enrolled == 1 else f"{enrolled} students enrolled.") + summary
     if result["admin_required"]:
         notice += f" Require admin reactivation: {len(result['admin_required'])}."
     if result["not_found"]:
@@ -842,8 +837,9 @@ def enroll_student(
         and target != "/instructor/cohorts"
         and not (result["admin_required"] or result["not_found"])
     ):
-        return hx_redirect(request, target, message=summary)
+        return hx_redirect(request, target, message=notice)
     if request.headers.get("HX-Request"):
+        summary = f"Enrolled {enrolled}." + summary
         return HTMLResponse(f'<div class="enroll-summary" role="status">{summary}</div>')
     return hx_redirect(request, target, message=notice)
 
@@ -1561,6 +1557,7 @@ def results(
         )
         .where(Party.tenant_id == tenant.id, Party.party_type == PartyType.person)
         .where(Activity.course_id.in_(course_ids))
+        .order_by(Party.email, Activity.title, Score.id)
     ).all()
     allowed_people: dict[UUID, frozenset[UUID] | None] = {}
     rows = []

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content_width %}max-w-5xl{% endblock %}
+{% from "components/academy_table.html" import table_controls, table_pages with context %}
 {% block title %}Item analysis — {{ activity.title }}{% endblock %}
 {% block content %}
 <p class="page-eyebrow">Item analysis</p>
@@ -7,8 +8,15 @@
 <p class="page-intro">Per-question difficulty (p-value = fraction answering correctly; lower is harder).</p>
 
 {% if items %}
+{% set table_columns = [('question', 'Question'), ('responses', 'Responses'), ('correct', 'Correct'), ('p_value', 'p-value')] %}
+{% set table_records = [] %}
+{% for i in items %}
+  {% set _ = table_records.append(((i), (i.id, i.responses, i.correct, i.p_value))) %}
+{% endfor %}
+{% set table = data_table('item-analytics', table_columns, table_records) %}
+{{ table_controls(table, current_person) }}
 <div class="card table-frame mt-10" role="region" aria-label="Question analytics table; scroll horizontally to see all columns" tabindex="0">
-  <table class="data-table">
+  <table id="data-table-{{ table.key }}" class="data-table">
     <thead>
       <tr class="border-b border-sand-300 bg-sand-200/60 text-left text-xs uppercase tracking-wider text-ink-soft">
         <th scope="col" class="p-3.5 font-semibold">Question</th>
@@ -18,7 +26,7 @@
       </tr>
     </thead>
     <tbody class="divide-y divide-sand-200">
-      {% for i in items %}
+      {% for i in table.rows %}
       <tr class="align-top transition-colors hover:bg-sand-100">
         <td class="p-3.5 font-mono text-ink">{{ i.id }}</td>
         <td class="p-3.5 tabular-nums text-ink">{{ i.responses }}</td>
@@ -29,6 +37,7 @@
     </tbody>
   </table>
 </div>
+{{ table_pages(table, 'questions') }}
 {% else %}
 <div class="card mt-10 p-10 text-center text-ink-soft">No responses yet.</div>
 {% endif %}

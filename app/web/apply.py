@@ -73,7 +73,7 @@ def _open_track_choices(db: Session, tenant_id: UUID) -> list[dict[str, object]]
             (Track.tenant_id == CohortTrack.tenant_id) & (Track.id == CohortTrack.track_id),
         )
         .where(Cohort.tenant_id == tenant_id)
-        .where(Cohort.status == "active")
+        .where(Cohort.status == "active", admissions_service.intake_cohort())
         .where(CohortTrack.status == "active")
         .where(Track.status == "active")
     )

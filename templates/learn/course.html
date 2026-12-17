@@ -11,7 +11,7 @@
 <div class="card mt-6 border border-clay-500/30 bg-clay-500/5 p-5">
   <p class="font-medium text-clay-700">Prerequisite not yet completed</p>
   <p class="mt-1 text-sm text-ink-soft">Finish the required prerequisite course(s) before accessing this content.</p>
-  {% for required, state in prerequisites %}
+  {% for required, state in prerequisites | default([]) %}
   <div class="mt-4 flex flex-wrap items-center gap-3">
     <strong>{{ required.title }}</strong>
     {% if state == "open" %}

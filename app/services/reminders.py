@@ -608,7 +608,7 @@ def recent_log(
     db: Session,
     *,
     tenant_id: UUID,
-    limit: int = 100,
+    limit: int | None = 100,
     offset: int = 0,
     status: str | None = None,
     event_kind: str | None = None,
@@ -638,7 +638,7 @@ def recent_log(
     return [
         (log, ApiPersonView(party.id, party.email, person.first_name, person.last_name))
         for log, party, person in db.execute(
-            stmt.order_by(ReminderLog.created_at.desc()).limit(limit).offset(offset)
+            stmt.order_by(ReminderLog.created_at.desc(), ReminderLog.id).limit(limit).offset(offset)
         ).all()
     ]
 

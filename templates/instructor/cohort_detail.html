@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "components/table_macros.html" import table_pagination %}
+{% from "components/academy_table.html" import extra_cells, extra_headers, table_controls, table_pages with context %}
 {% block title %}{{ cohort.name }} — Cohort workspace{% endblock %}
 {% block content_width %}max-w-[1360px]{% endblock %}
 {% block content %}
@@ -42,11 +42,20 @@
       <a class="btn-primary text-sm" href="#add-students">Add students</a>
     </div>
   </div>
+{% set table_columns = [('name', 'Student'), ('email', 'Email'), ('account', 'Account status'), ('enrollment', 'Enrollment'), ('track', 'Track'), ('progress', 'Progress (%)'), ('activity', 'Last activity'), ('signal', 'Learning signal')] %}
+{% set table_records = [] %}
+{% for row in students %}
+  {% set _ = table_records.append(((row), (row.person.first_name ~ ' ' ~ row.person.last_name, row.person.email, row.person.status, row.enrollment.status,
+    row.track_name or 'Unassigned', row.completion_pct * 100, row.last_activity_at,
+    'Not active' if row.enrollment.status != 'active' else ('Needs attention' if row.at_risk else 'On track')))) %}
+{% endfor %}
+{% set table = data_table('cohort-students', table_columns, table_records, extras=('email', 'account')) %}
+{{ table_controls(table, current_person) }}
   <div class="table-frame" role="region" aria-label="Enrolled students; scroll horizontally to see all columns" tabindex="0">
-    <table class="data-table min-w-[1100px]">
-      <thead><tr><th scope="col">Student</th><th scope="col">Enrollment</th><th scope="col">Track</th><th scope="col">Progress</th><th scope="col">Last activity</th><th scope="col">Learning signal</th><th scope="col" class="text-right">Actions</th></tr></thead>
+    <table id="data-table-{{ table.key }}" class="data-table min-w-[1100px]">
+      <thead><tr><th scope="col">Student</th><th scope="col">Enrollment</th><th scope="col">Track</th><th scope="col">Progress</th><th scope="col">Last activity</th><th scope="col">Learning signal</th><th scope="col" class="text-right">Actions</th>{{ extra_headers(table) }}</tr></thead>
       <tbody>
-        {% for row in students %}
+        {% for row in table.rows %}
         {% set progress = (row.completion_pct * 100) | round | int %}
         <tr>
           <td><p class="cell-primary">{{ row.person.first_name }} {{ row.person.last_name }}</p><p class="cell-secondary">{{ row.person.email }}</p>{% if row.person.status != 'active' %}<span class="mt-1 status-badge bg-clay-500/15 text-clay-700">Account {{ row.person.status }}</span>{% endif %}</td>
@@ -79,14 +88,14 @@
             </div>
             <div id="roster-state-error-{{ row.person.id }}" class="mt-1 text-left"></div>
           </td>
-        </tr>
+        {{ extra_cells(table, loop.index0) }}</tr>
         {% else %}
         <tr><td colspan="7" class="py-12 text-center text-ink-soft">No students are enrolled in this cohort yet. <a class="font-semibold text-brand-700" href="#add-students">Add students</a>.</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-  {{ table_pagination(request, pagination, "students", (12, 24, 48, 96)) }}
+{{ table_pages(table, 'students') }}
 </section>
 
 <section id="add-students" class="card mt-8 scroll-mt-24 p-5 sm:p-6" aria-labelledby="add-students-heading">
