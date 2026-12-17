@@ -11,6 +11,22 @@
 <div class="card mt-6 border border-clay-500/30 bg-clay-500/5 p-5">
   <p class="font-medium text-clay-700">Prerequisite not yet completed</p>
   <p class="mt-1 text-sm text-ink-soft">Finish the required prerequisite course(s) before accessing this content.</p>
+  {% for required, state in prerequisites %}
+  <div class="mt-4 flex flex-wrap items-center gap-3">
+    <strong>{{ required.title }}</strong>
+    {% if state == "open" %}
+    <a class="btn-primary" href="/courses/{{ required.slug }}">Go to course</a>
+    {% elif state == "pending" %}
+    <span role="status">Pending admin review</span>
+    {% else %}
+    {% if state == "rejected" %}<span>Request rejected</span>{% endif %}
+    {% if state == "approved" %}<span>Previously approved. Access is no longer open.</span>{% endif %}
+    <form hx-post="/courses/{{ course.slug }}/prerequisites/{{ required.id }}" hx-swap="none">
+      <button type="submit" class="btn-primary">{{ 'Request again' if state else 'Request enrollment' }}</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
 </div>
 {% endif %}
 

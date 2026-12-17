@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, Response
 from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -20,11 +20,13 @@ from app.api.deps import get_db, require_tenant
 from app.models.admissions import APPLICANT_STATUSES, Applicant
 from app.models.email_outbox import EmailOutbox
 from app.services import admissions as admissions_service
+from app.services import prerequisites
 from app.services.api_identity_reads import newest_applicant_invitation_event
 from app.services.csv_reports import sanitize_cell
 from app.services.identity import AcademyCurrentAccount
 from app.services.web_auth import require_web_role
 from app.web.pagination import pagination_context
+from app.web.responses import hx_redirect
 from app.web.templating import templates
 
 router = APIRouter(
@@ -276,7 +278,7 @@ def application_intake(
         request=request,
         reason=reason.strip() or None,
     )
-    return RedirectResponse(f"/admin/applications/{applicant_id}", status_code=303)
+    return hx_redirect(request, f"/admin/applications/{applicant_id}", message="Application intake saved.")
 
 
 @router.post("/{applicant_id:uuid}/action")
@@ -305,4 +307,29 @@ def application_action(
             request=request,
             reason=reason.strip() or None,
         )
-    return RedirectResponse(f"/admin/applications/{applicant_id}", status_code=303)
+    return hx_redirect(request, f"/admin/applications/{applicant_id}", message="Application updated.")
+
+
+@router.get("/prerequisites", response_class=HTMLResponse)
+def prerequisite_requests(request: Request, db: Session = Depends(get_db)):
+    return templates.TemplateResponse(
+        request, "admin/prerequisites.html", prerequisites.pending(db, require_tenant(request).id)
+    )
+
+
+@router.post("/prerequisites/{request_id}/{decision}")
+def review_prerequisite(
+    request_id: UUID,
+    decision: str,
+    request: Request,
+    actor: AcademyCurrentAccount = Depends(require_web_role("admin")),
+    db: Session = Depends(get_db),
+):
+    prerequisites.review(db, request, require_tenant(request).id, actor.id, request_id, decision)
+    return hx_redirect(
+        request,
+        "/admin/applications/prerequisites",
+        message="Prerequisite approved. Student enrolled."
+        if decision == "approve"
+        else "Prerequisite request rejected.",
+    )

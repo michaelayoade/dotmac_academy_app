@@ -70,6 +70,7 @@
       {% endif %}
       {% if c.state == 'locked' %}
       <p class="text-xs text-ink-soft">{{ c.locked_reason or 'Complete the previous course to unlock this course.' }}</p>
+      <a href="/courses/{{ c.course.slug }}" class="btn-secondary">View prerequisites</a>
       {% elif c.next_activity and c.state == 'in_progress' %}
       <span class="text-xs text-ink-soft">Next up: {{ c.next_activity.title }}</span>
       {% endif %}

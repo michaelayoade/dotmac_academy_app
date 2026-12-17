@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Prerequisite requests — {{ branding_name }}{% endblock %}
+{% block content %}
+<p class="page-eyebrow">Admin</p>
+<h1 class="page-title">Prerequisite requests</h1>
+<p class="page-intro">Approval enrolls the student in the required course. They still need to complete it to unlock their next course.</p>
+{% for item in requests %}
+{% set student = students.get(item.person_id) %}
+<article class="card mt-4 p-5">
+  <h2 class="text-lg font-medium">{{ item.required }}</h2>
+  <p>Required for {{ item.source }}</p>
+  <p class="mt-2 text-sm text-ink-soft">
+    {% if student %}{{ student.first_name }} {{ student.last_name }} · {{ student.email }}{% else %}Account unavailable{% endif %}
+    · {{ item.requested_at.strftime('%d %b %Y') }}
+  </p>
+  <div class="mt-4 flex flex-wrap gap-3">
+    {% for decision in ['approve', 'reject'] %}
+    <form hx-post="/admin/applications/prerequisites/{{ item.id }}/{{ decision }}" hx-swap="none">
+      <button type="submit" class="{{ 'btn-primary' if decision == 'approve' else 'btn-secondary' }}">{{ decision | capitalize }}</button>
+    </form>
+    {% endfor %}
+  </div>
+</article>
+{% else %}
+<p class="card mt-6 p-6">No requests awaiting review.</p>
+{% endfor %}
+{% endblock %}

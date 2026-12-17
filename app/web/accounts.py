@@ -513,7 +513,7 @@ def users_role(
                 updated_at=None,
             )
         db.flush()
-    return hx_redirect(request, "/admin/users")
+    return hx_redirect(request, "/admin/users", message="Account roles updated.")
 
 
 @router.post("/{person_id}/status", response_class=HTMLResponse)
@@ -584,4 +584,4 @@ def users_create(
     except BadRequestError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     # No db.commit() here — get_db commits after the response is returned.
-    return hx_redirect(request, "/admin/users")
+    return hx_redirect(request, "/admin/users", message="Account created.")

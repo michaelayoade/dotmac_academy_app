@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from urllib.parse import unquote
 
 from dotmac_kernel.templating import render
 
 from app.services.localtime import academy_tz_label, to_local
 from app.ui import template_globals
 from app.web.context import nav_context
+from app.web.responses import NOTICE
 
 
 def _datefmt(dt):
@@ -75,9 +77,22 @@ class _ProductTemplates:
             brand["name"] = navigation["branding_name"]
             brand["mark"] = brand["name"][:1]
             context["brand"] = brand
-        return render(
+        notice = None
+        if (
+            request.scope.get("method") == "GET"
+            and not request.headers.get("HX-Request")
+            and values.get("status_code", 200) == 200
+        ):
+            notice = request.cookies.get(NOTICE)
+            if notice:
+                context["action_notice"] = unquote(notice)
+        response = render(
             request, values["name"], context, status_code=values.get("status_code", 200), filters=_PRODUCT_FILTERS
         )
+        if notice:
+            response.delete_cookie(NOTICE)
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
 
 
 templates = _ProductTemplates()

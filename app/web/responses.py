@@ -8,9 +8,19 @@ that navigate after a POST don't each re-implement (and drift on) it.
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from fastapi import Response, status
 from fastapi.responses import RedirectResponse
 from starlette.requests import Request
+
+NOTICE = "academy_notice"
+
+
+def with_notice(response: Response, message: str) -> Response:
+    """Carry a short, non-sensitive result across one page navigation."""
+    response.set_cookie(NOTICE, quote(message), max_age=60, httponly=True, samesite="lax")
+    return response
 
 
 def hx_redirect(
@@ -18,6 +28,7 @@ def hx_redirect(
     target: str,
     *,
     status_code: int = status.HTTP_303_SEE_OTHER,
+    message: str | None = None,
     hx_status: int = 200,
 ) -> Response:
     """Navigate to ``target`` for both htmx and full-page callers.
@@ -30,5 +41,6 @@ def hx_redirect(
     if request.headers.get("HX-Request"):
         resp = Response(status_code=hx_status)
         resp.headers["HX-Redirect"] = target
-        return resp
-    return RedirectResponse(target, status_code=status_code)
+    else:
+        resp = RedirectResponse(target, status_code=status_code)
+    return with_notice(resp, message) if message else resp
