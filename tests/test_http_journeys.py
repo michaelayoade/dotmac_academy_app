@@ -293,16 +293,35 @@ next_page = next(link for link in links.links if parse_qs(urlsplit(link).query).
 assert all(parse_qs(urlsplit(next_page).query)[key] == [value] for key, value in filters.items())
 assert "filter+0@example.test" in csrf_get(next_page).text
 
-export_links = [link for link in links.links if urlsplit(link).path == f"{path}/export.csv"]
+export_links = [
+    link for link in links.links
+    if "table_export=" in link
+]
 assert len(export_links) == 2
 for href in export_links:
     export = csrf_get(href)
     assert "filter+1@example.test" in export.text and "filter+0@example.test" in export.text
     assert "filter+2@example.test" not in export.text and "outside@example.test" not in export.text
-    assert ("Invitation Status" in export.text) == ("include_invitation=true" in href)
+    assert ("Invitation Status" in export.text) == ("table_export=invitations" in href)
 assert "outside@example.test" in csrf_get(
     path + "?program=__unassigned__&profile=incomplete&assessment=not_taken&score_min=&score_max="
 ).text
+shared = {
+    "table": "applications", "table_q": "FILTER+", "field": ["program", "score"],
+    "op": ["eq", "lte"], "value": [program, "90"], "sort": "score", "direction": "asc", "limit": 1,
+}
+page = csrf_get(path + "?" + urlencode(shared, doseq=True))
+assert "filter+0@example.test" in page.text and "filter+1@example.test" not in page.text
+links = Links()
+links.feed(page.text)
+next_page = next(link for link in links.links if parse_qs(urlsplit(link).query).get("offset") == ["1"])
+assert "filter+1@example.test" in csrf_get(next_page).text
+for mode in ("1", "invitations"):
+    export = next(link for link in links.links if f"table_export={mode}" in link)
+    content = csrf_get(export).text
+    assert "filter+0@example.test" in content and "filter+1@example.test" in content
+    assert "filter+2@example.test" not in content and "outside@example.test" not in content
+    assert ("Invitation Status" in content) == (mode == "invitations")
 """
 
 

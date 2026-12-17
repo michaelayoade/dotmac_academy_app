@@ -4,27 +4,25 @@
 
 from __future__ import annotations
 
-import csv
 from datetime import date
 from typing import Annotated, TypedDict
-from urllib.parse import urlencode
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_tenant
-from app.models.admissions import APPLICANT_STATUSES, Applicant
+from app.models.admissions import Applicant
 from app.models.email_outbox import EmailOutbox
 from app.services import admissions as admissions_service
 from app.services.api_identity_reads import newest_applicant_invitation_event
-from app.services.csv_reports import sanitize_cell
 from app.services.identity import AcademyCurrentAccount
 from app.services.web_auth import require_web_role
 from app.web.pagination import pagination_context
+from app.web.sql_tables import csv_download, export_mode, export_select, filtered_select, page
 from app.web.templating import templates
 
 router = APIRouter(
@@ -79,7 +77,7 @@ class ApplicationQuery(admissions_service.ApplicantTableFilters):
 
 
 class ApplicationPageQuery(ApplicationQuery):
-    limit: int = Field(default=8, ge=1, le=100)
+    limit: int = Field(default=25, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
 
 
@@ -117,11 +115,7 @@ def _invitation_export_info(db: Session, applicant: Applicant) -> dict[str, str]
     }
 
 
-def _applications_csv(applicants: list[Applicant], db: Session, *, include_invitation: bool) -> str:
-    from io import StringIO
-
-    buf = StringIO()
-    writer = csv.writer(buf, lineterminator="\r\n")
+def _csv_response(applicants, db: Session, *, include_invitation: bool) -> Response:
     columns = [
         "First Name",
         "Last Name",
@@ -141,8 +135,8 @@ def _applications_csv(applicants: list[Applicant], db: Session, *, include_invit
         "Invitation Method",
         "How Invited",
     ]
-    writer.writerow([sanitize_cell(c) for c in columns + (invite_columns if include_invitation else [])])
-    for applicant in applicants:
+
+    def record(applicant):
         row = [
             applicant.first_name,
             applicant.last_name,
@@ -158,8 +152,68 @@ def _applications_csv(applicants: list[Applicant], db: Session, *, include_invit
         if include_invitation:
             info = _invitation_export_info(db, applicant)
             row.extend(info[col] for col in invite_columns)
-        writer.writerow([sanitize_cell(c) for c in row])
-    return buf.getvalue()
+        return row
+
+    return csv_download(
+        columns + (invite_columns if include_invitation else []), map(record, applicants), "applications.csv"
+    )
+
+
+def _applicant_fields():
+    """Allow only admissions business fields, never tokens, raw answers or internal sync data."""
+    a = Applicant
+    complete = and_(*(getattr(a, name).is_not(None) for name in a.REQUIRED_PROFILE))
+    fields = {
+        "name": ("Applicant name", a.first_name + " " + a.last_name),
+        "email": ("Email", a.email),
+        "phone": ("Phone", a.phone),
+        "program": ("Cohort program", func.coalesce(func.nullif(a.program, ""), "Not assigned")),
+        "applied": ("Applied date", a.applied_on),
+        "score": ("Assessment score (%)", a.assessment_score * 100),
+        "status": ("Status", a.status),
+        "profile": ("Profile", case((complete, "Complete"), else_="Incomplete")),
+        "assessment": ("Assessment", case((a.assessment_taken_at.is_not(None), "Taken"), else_="Not taken")),
+        "level": ("Assessment level", a.assessment_level),
+        "validity": (
+            "Assessment validity",
+            case(
+                (a.assessment_taken_at.is_(None), None),
+                (a.assessment_valid.is_(None), "Unverified"),
+                (a.assessment_valid, "Valid"),
+                else_="Invalid",
+            ),
+        ),
+        "assessed_at": ("Assessment date", a.assessment_taken_at),
+        "invalid_reason": ("Invalid assessment reason", a.assessment_invalid_reason),
+        "source": ("Source", a.source),
+    }
+    for name in (
+        "first_name",
+        "last_name",
+        "date_of_birth",
+        "state",
+        "city",
+        "highest_qualification",
+        "field_of_study",
+        "years_experience",
+        "current_role",
+        "available_from",
+        "heard_from",
+        "cv_url",
+        "invite_sent_at",
+        "assessment_deadline",
+        "assessment_started_at",
+        "assessment_elapsed_seconds",
+        "assessment_reset_count",
+        "external_ref",
+        "cohort_id",
+        "track_id",
+    ):
+        fields[name] = (name.replace("_", " ").capitalize(), getattr(a, name))
+    for name in ("has_device", "has_internet", "can_work_at_height", "assessment_time_exceeded"):
+        col = getattr(a, name)
+        fields[name] = (name.replace("_", " ").capitalize(), case((col, "Yes"), (~col, "No")))
+    return fields
 
 
 @router.get("", response_class=HTMLResponse)
@@ -169,18 +223,28 @@ def applications_page(
     db: Session = Depends(get_db),
 ):
     search = query.applicant_search()
+    registry = _applicant_fields()
+    columns = [(name, label) for name, (label, _) in registry.items()]
+    fields = {name: expr for name, (_, expr) in registry.items()}
+    mode = export_mode(request, "applications")
     filter_error = query.filter_error(search["applied_from"], search["applied_to"])
     if filter_error:
-        applicants = []
-        total = 0
+        if mode:
+            raise HTTPException(400, filter_error)
+        records = []
+        pagination = pagination_context(total=0, limit=query.limit, offset=query.offset)
     else:
-        total = admissions_service.count_applicants(db, **search)
-        applicants = admissions_service.list_applicants(
-            db,
-            limit=query.limit,
-            offset=query.offset,
-            **search,
+        stmt = filtered_select(
+            request, "applications", admissions_service.applicant_select(**search), fields, Applicant.id
         )
+        if mode in ("applications", "invitations"):
+            return _csv_response(
+                db.scalars(stmt.execution_options(yield_per=500)), db, include_invitation=mode == "invitations"
+            )
+        if mode:
+            return export_select(db, stmt, fields, [label for _, label in columns])
+        stmt, pagination = page(db, stmt, query.limit, query.offset)
+        records = [(row[0], row[1:]) for row in db.execute(stmt.add_columns(*fields.values()))]
     filter_params = tuple(
         (name, "true" if value is True else str(value))
         for name, value in query.model_dump(exclude={"limit", "offset"}, exclude_defaults=True).items()
@@ -189,22 +253,20 @@ def applications_page(
         "total": admissions_service.count_applicants(db),
         "screened": admissions_service.count_applicants(db, status="screened"),
     }
+
     return templates.TemplateResponse(
         request,
         "admin/applications.html",
         {
             "request": request,
-            "applicants": applicants,
+            "applicants": [obj for obj, _ in records],
+            "application_columns": columns,
+            "application_records": records,
             "filter_error": filter_error,
-            "statuses": APPLICANT_STATUSES,
             "filters": query,
             "filter_params": filter_params,
-            "export_query": urlencode(filter_params),
-            "invitation_export_query": urlencode((*filter_params, ("include_invitation", "true"))),
-            "unassigned_program": admissions_service.UNASSIGNED_PROGRAM,
-            **admissions_service.applicant_filter_options(db),
             "metrics": application_metrics,
-            "pagination": pagination_context(total=total, limit=query.limit, offset=query.offset),
+            "pagination": pagination,
         },
     )
 
@@ -217,12 +279,8 @@ def applications_export(
     search = query.applicant_search()
     if filter_error := query.filter_error(search["applied_from"], search["applied_to"]):
         raise HTTPException(status_code=400, detail=filter_error)
-    applicants = admissions_service.list_applicants(db, **search)
-    return Response(
-        content=_applications_csv(applicants, db, include_invitation=query.include_invitation),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=applications.csv"},
-    )
+    applicants = db.scalars(admissions_service.applicant_select(**search).execution_options(yield_per=500))
+    return _csv_response(applicants, db, include_invitation=query.include_invitation)
 
 
 @router.get("/{applicant_id:uuid}", response_class=HTMLResponse)

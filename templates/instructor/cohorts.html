@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content_width %}max-w-5xl{% endblock %}
+{% from "components/academy_table.html" import extra_cells, extra_headers, table_controls, table_pages with context %}
 {% block title %}Cohorts — Dotmac Academy{% endblock %}
 {% block content %}
 <p class="page-eyebrow">Instructor</p>
@@ -226,8 +227,17 @@
         </span>
       </summary>
       {% if row.roster %}
+{% set table_columns = [('name', 'Student'), ('email', 'Email'), ('role', 'Role'), ('track', 'Track'), ('status', 'Enrollment status'), ('account', 'Account status')] %}
+{% set table_records = [] %}
+{% for member in row.roster %}
+{% set track = row.tracks | selectattr('track.id', 'equalto', member.enrollment.track_id) | first | default(none) %}
+  {% set _ = table_records.append(((member), (member.person.first_name ~ ' ' ~ member.person.last_name, member.person.email, member.enrollment.role_in_cohort,
+    track.track.name if track else 'Unassigned', member.enrollment.status, member.person.status))) %}
+{% endfor %}
+{% set table = data_table('roster-' ~ c.id, table_columns, table_records, extras=('account',)) %}
+{{ table_controls(table, current_person) }}
       <div class="table-frame mt-3 rounded-lg border border-sand-200" role="region" aria-label="Cohort roster table; scroll horizontally to see all columns" tabindex="0">
-        <table class="data-table min-w-full divide-y divide-sand-200 text-sm">
+        <table id="data-table-{{ table.key }}" class="data-table min-w-full divide-y divide-sand-200 text-sm">
           <thead class="bg-sand-100 text-left text-xs font-semibold uppercase tracking-wide text-ink-soft">
             <tr>
               <th scope="col" class="px-3 py-2">Student</th>
@@ -236,10 +246,10 @@
               <th scope="col" class="px-3 py-2">Track</th>
               <th scope="col" class="px-3 py-2">Status</th>
               <th scope="col" class="px-3 py-2">Actions</th>
-            </tr>
+            {{ extra_headers(table) }}</tr>
           </thead>
           <tbody class="divide-y divide-sand-200 bg-white">
-            {% for member in row.roster %}
+            {% for member in table.rows %}
             {% set student = member.person %}
             {% set enrollment = member.enrollment %}
             {% set can_manage = can_manage_cohorts and (enrollment.role_in_cohort == 'student' or is_admin) %}
@@ -301,11 +311,12 @@
                 <div id="roster-state-error-{{ c.id }}-{{ student.id }}" class="mt-1"></div>
                 <div id="roster-track-clear-error-{{ c.id }}-{{ student.id }}" class="mt-1"></div>
               </td>
-            </tr>
+            {{ extra_cells(table, loop.index0) }}</tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
+{{ table_pages(table, 'members in ' ~ c.name) }}
       {% else %}
       <p class="mt-3 rounded-lg bg-sand-100 p-3 text-sm text-ink-soft">No students are enrolled in this cohort yet.</p>
       {% endif %}

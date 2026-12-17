@@ -317,15 +317,7 @@ class ApplicantTableFilters(BaseModel):
         return conditions
 
 
-def applicant_filter_options(db: Session) -> dict[str, list[str]]:
-    return {
-        name: list(db.scalars(select(column).where(column.is_not(None), column != "").distinct().order_by(column)))
-        for name, column in (("programs", Applicant.program), ("assessment_levels", Applicant.assessment_level))
-    }
-
-
-def list_applicants(
-    db: Session,
+def applicant_select(
     *,
     status: str | None = None,
     cohort_id: UUID | None = None,
@@ -335,9 +327,7 @@ def list_applicants(
     rank_by_score: bool = False,
     include_invalid: bool = False,
     table_filters: ApplicantTableFilters | None = None,
-    limit: int | None = None,
-    offset: int = 0,
-) -> list[Applicant]:
+):
     """List applicants (RLS scopes to the current tenant).
 
     ``cohort_id`` filters to one intake's candidates; ``rank_by_score`` orders
@@ -377,8 +367,36 @@ def list_applicants(
         stmt = stmt.order_by(Applicant.assessment_score.desc().nullslast(), Applicant.created_at.desc())
     else:
         stmt = stmt.order_by(Applicant.applied_on.desc(), Applicant.created_at.desc())
+    stmt = stmt.order_by(Applicant.id)
+    return stmt
+
+
+def list_applicants(
+    db: Session,
+    *,
+    status: str | None = None,
+    cohort_id: UUID | None = None,
+    search: str | None = None,
+    applied_from: date | None = None,
+    applied_to: date | None = None,
+    rank_by_score: bool = False,
+    include_invalid: bool = False,
+    table_filters: ApplicantTableFilters | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Applicant]:
+    stmt = applicant_select(
+        status=status,
+        cohort_id=cohort_id,
+        search=search,
+        applied_from=applied_from,
+        applied_to=applied_to,
+        rank_by_score=rank_by_score,
+        include_invalid=include_invalid,
+        table_filters=table_filters,
+    )
     if limit is not None:
-        stmt = stmt.order_by(Applicant.id).limit(limit).offset(offset)
+        stmt = stmt.limit(limit).offset(offset)
     return list(db.scalars(stmt).all())
 
 

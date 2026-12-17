@@ -64,7 +64,7 @@ def get_person(db, *, tenant_id, person_id):
     return None if row is None else _person(row)
 
 
-def _audit_event_select(tenant_id, *, action=None, actor_party_id=None):
+def audit_event_select(tenant_id, *, action=None, actor_party_id=None):
     """One canonical audit selection for API and web consumers."""
     stmt = select(AuditEvent).where(AuditEvent.tenant_id == tenant_id)
     if action:
@@ -75,8 +75,8 @@ def _audit_event_select(tenant_id, *, action=None, actor_party_id=None):
 
 
 def _audit_rows(db, *, tenant_id, action=None, actor_party_id=None, limit=None, offset=0):
-    stmt = _audit_event_select(tenant_id, action=action, actor_party_id=actor_party_id)
-    stmt = stmt.order_by(AuditEvent.created_at.desc())
+    stmt = audit_event_select(tenant_id, action=action, actor_party_id=actor_party_id)
+    stmt = stmt.order_by(AuditEvent.created_at.desc(), AuditEvent.id)
     if limit is not None:
         stmt = stmt.limit(limit)
     if offset:
@@ -85,7 +85,7 @@ def _audit_rows(db, *, tenant_id, action=None, actor_party_id=None, limit=None, 
 
 
 def count_audit_events(db, *, tenant_id, action=None, actor_party_id=None):
-    stmt = _audit_event_select(tenant_id, action=action, actor_party_id=actor_party_id)
+    stmt = audit_event_select(tenant_id, action=action, actor_party_id=actor_party_id)
     return int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
 
 
@@ -108,20 +108,34 @@ class WebAuditView:
         return self.actor_party_id
 
 
+def audit_actor_email(tenant_id):
+    return (
+        _people(tenant_id)
+        .with_only_columns(Party.email, maintain_column_froms=True)
+        .where(Party.id == AuditEvent.actor_party_id)
+        .correlate(AuditEvent)
+        .scalar_subquery()
+    )
+
+
+def web_audit_view(row: AuditEvent) -> WebAuditView:
+    return WebAuditView(
+        row.id,
+        row.actor_type,
+        row.actor_id,
+        row.actor_label,
+        row.actor_party_id,
+        row.action,
+        row.entity_type,
+        row.entity_id,
+        deepcopy(row.details),
+        row.created_at,
+    )
+
+
 def list_web_audit_events(db, *, tenant_id, action=None, actor_party_id=None, limit=100, offset=0):
     return [
-        WebAuditView(
-            row.id,
-            row.actor_type,
-            row.actor_id,
-            row.actor_label,
-            row.actor_party_id,
-            row.action,
-            row.entity_type,
-            row.entity_id,
-            deepcopy(row.details),
-            row.created_at,
-        )
+        web_audit_view(row)
         for row in _audit_rows(
             db, tenant_id=tenant_id, action=action, actor_party_id=actor_party_id, limit=limit, offset=offset
         )
@@ -186,7 +200,7 @@ _APPLICANT_INVITATION_ACTIONS = (
 
 def _applicant_events(db, *, tenant_id, applicant_id, actions, newest=False):
     stmt = (
-        _audit_event_select(tenant_id)
+        audit_event_select(tenant_id)
         .where(AuditEvent.entity_type == "applicant", AuditEvent.entity_id == str(applicant_id))
         .where(AuditEvent.action.in_(actions))
         .order_by(AuditEvent.created_at.desc())
