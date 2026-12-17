@@ -64,7 +64,7 @@ def _setup(monkeypatch, *, activity_missing=False, uncapped=False):
     monkeypatch.setattr(instructor, "_assessment_course_ids", course_ids)
     monkeypatch.setattr(instructor, "_assessment_person_ids_for_course", person_ids)
     monkeypatch.setattr(kernel_audit, "host_application_or_none", lambda: "academy.installed.test")
-    monkeypatch.setattr(instructor, "hx_redirect", lambda request, url: ("redirect", url))
+    monkeypatch.setattr(instructor, "hx_redirect", lambda request, url, *, message: ("redirect", url))
     return session, tenant_id, person, target_id, activity_id, request
 
 

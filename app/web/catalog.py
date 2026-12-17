@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_tenant
 from app.services import announcements as ann_svc
-from app.services import learning_events, management_inquiries
+from app.services import learning_events, management_inquiries, prerequisites
 from app.services.agenda import upcoming_for_person
 from app.services.catalog import (
     all_courses,
@@ -33,6 +33,7 @@ from app.services.roles import role_slugs
 from app.services.settings_store import effective
 from app.services.training_pages import public_training_pages
 from app.services.web_auth import optional_web_user, require_web_user
+from app.web.responses import hx_redirect
 from app.web.templating import templates
 
 router = APIRouter(dependencies=[Depends(require_tenant)])
@@ -266,9 +267,32 @@ def course_landing(
             "person": person,
             "course": course,
             "structure": structure,
+            "prerequisites": prerequisites.options(db, tenant.id, person.id, course.id)
+            if structure["locked"] and not staff
+            else [],
             "pct": pct,
             "is_staff": staff,
         },
+    )
+
+
+@router.post("/courses/{slug}/prerequisites/{required_id}")
+def request_prerequisite(
+    slug: str,
+    required_id: UUID,
+    request: Request,
+    person: AcademyCurrentAccount = Depends(require_web_user),
+    db: Session = Depends(get_db),
+):
+    tenant = require_tenant(request)
+    course = catalog_course_by_slug(db, tenant_id=tenant.id, slug=slug)
+    if not course or _is_staff(db, tenant.id, person.id):
+        raise HTTPException(403, "Only enrolled students can request prerequisites.")
+    created = prerequisites.submit(db, tenant.id, person.id, course.id, required_id)
+    return hx_redirect(
+        request,
+        f"/courses/{course.slug}",
+        message="Prerequisite request sent for admin review." if created else "Request already pending.",
     )
 
 

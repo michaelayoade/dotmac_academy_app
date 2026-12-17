@@ -13,15 +13,17 @@ from __future__ import annotations
 
 import secrets
 from datetime import UTC, date, datetime
-from typing import cast
+from typing import Annotated, Literal, cast
 from uuid import UUID
 
 import dotmac_learning as learning
 from dotmac_learning.participation_models import Cohort, CohortTrack, Track
-from sqlalchemy import func, or_, select
+from pydantic import BaseModel, BeforeValidator, Field
+from sqlalchemy import and_, column, func, or_, select, table
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.models.admissions import APPLICANT_STATUSES, Applicant
 from app.services import onboarding
@@ -104,6 +106,17 @@ def _apply_profile(applicant: Applicant, profile: dict | None) -> None:
             setattr(applicant, f, v)
 
 
+def intake_cohort():
+    """Only regular cohorts may be offered for application or reassignment."""
+    internal = table("prerequisite_placements", column("tenant_id"), column("cohort_id"), schema="public")
+    return (
+        ~select(internal.c.cohort_id)
+        .where(internal.c.tenant_id == Cohort.tenant_id, internal.c.cohort_id == Cohort.id)
+        .correlate(Cohort)
+        .exists()
+    )
+
+
 def submit_application(
     db: Session,
     *,
@@ -145,7 +158,7 @@ def submit_application(
             .where(Track.status == "active")
             .where(CohortTrack.cohort_id == cohort_id)
             .where(CohortTrack.status == "active")
-            .where(Cohort.status == "active")
+            .where(Cohort.status == "active", intake_cohort())
         ).first()
         if selected_track is None:
             raise BadRequestError("That training track is not open for the selected cohort.")
@@ -264,8 +277,58 @@ def submit_external_application(
     return applicant, created is not None
 
 
-def list_applicants(
-    db: Session,
+def _blank_score(value: object) -> object:
+    return None if value == "" else value
+
+
+ScorePercent = Annotated[float | None, Field(ge=0, le=100), BeforeValidator(_blank_score)]
+UNASSIGNED_PROGRAM = "__unassigned__"
+
+
+class ApplicantTableFilters(BaseModel):
+    email: str = ""
+    phone: str = ""
+    program: str = ""
+    assessment: Literal["", "taken", "not_taken"] = ""
+    assessment_level: str = ""
+    assessment_validity: Literal["", "valid", "invalid", "unverified"] = ""
+    score_min: ScorePercent = None
+    score_max: ScorePercent = None
+    profile: Literal["", "complete", "incomplete"] = ""
+
+    def conditions(self) -> list[ColumnElement[bool]]:
+        conditions: list[ColumnElement[bool]] = []
+        if email := self.email.strip():
+            conditions.append(Applicant.email.icontains(email, autoescape=True))
+        if phone := self.phone.strip():
+            conditions.append(Applicant.phone.contains(phone, autoescape=True))
+        if self.program == UNASSIGNED_PROGRAM:
+            conditions.append(or_(Applicant.program.is_(None), Applicant.program == ""))
+        elif self.program:
+            conditions.append(Applicant.program == self.program)
+        if self.assessment:
+            conditions.append(
+                Applicant.assessment_taken_at.is_not(None)
+                if self.assessment == "taken"
+                else Applicant.assessment_taken_at.is_(None)
+            )
+        if self.assessment_level:
+            conditions.append(Applicant.assessment_level == self.assessment_level)
+        if self.assessment_validity:
+            valid = {"valid": True, "invalid": False, "unverified": None}[self.assessment_validity]
+            conditions.append(Applicant.assessment_valid.is_(valid))
+            conditions.append(Applicant.assessment_taken_at.is_not(None))
+        if self.score_min is not None:
+            conditions.append(Applicant.assessment_score >= self.score_min / 100)
+        if self.score_max is not None:
+            conditions.append(Applicant.assessment_score <= self.score_max / 100)
+        if self.profile:
+            complete = and_(*(getattr(Applicant, field).is_not(None) for field in Applicant.REQUIRED_PROFILE))
+            conditions.append(complete if self.profile == "complete" else ~complete)
+        return conditions
+
+
+def applicant_select(
     *,
     status: str | None = None,
     cohort_id: UUID | None = None,
@@ -274,9 +337,8 @@ def list_applicants(
     applied_to: date | None = None,
     rank_by_score: bool = False,
     include_invalid: bool = False,
-    limit: int | None = None,
-    offset: int = 0,
-) -> list[Applicant]:
+    table_filters: ApplicantTableFilters | None = None,
+):
     """List applicants (RLS scopes to the current tenant).
 
     ``cohort_id`` filters to one intake's candidates; ``rank_by_score`` orders
@@ -308,12 +370,42 @@ def list_applicants(
         stmt = stmt.where(Applicant.applied_on >= applied_from)
     if applied_to is not None:
         stmt = stmt.where(Applicant.applied_on <= applied_to)
+    if table_filters is not None:
+        stmt = stmt.where(*table_filters.conditions())
     if rank_by_score:
         if not include_invalid:
             stmt = stmt.where(Applicant.assessment_valid.is_not(False))
         stmt = stmt.order_by(Applicant.assessment_score.desc().nullslast(), Applicant.created_at.desc())
     else:
         stmt = stmt.order_by(Applicant.applied_on.desc(), Applicant.created_at.desc())
+    stmt = stmt.order_by(Applicant.id)
+    return stmt
+
+
+def list_applicants(
+    db: Session,
+    *,
+    status: str | None = None,
+    cohort_id: UUID | None = None,
+    search: str | None = None,
+    applied_from: date | None = None,
+    applied_to: date | None = None,
+    rank_by_score: bool = False,
+    include_invalid: bool = False,
+    table_filters: ApplicantTableFilters | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Applicant]:
+    stmt = applicant_select(
+        status=status,
+        cohort_id=cohort_id,
+        search=search,
+        applied_from=applied_from,
+        applied_to=applied_to,
+        rank_by_score=rank_by_score,
+        include_invalid=include_invalid,
+        table_filters=table_filters,
+    )
     if limit is not None:
         stmt = stmt.limit(limit).offset(offset)
     return list(db.scalars(stmt).all())
@@ -328,6 +420,7 @@ def count_applicants(
     applied_to: date | None = None,
     rank_by_score: bool = False,
     include_invalid: bool = False,
+    table_filters: ApplicantTableFilters | None = None,
 ) -> int:
     """Count applicants using the same filters as ``list_applicants``."""
     stmt = select(func.count()).select_from(Applicant)
@@ -348,6 +441,8 @@ def count_applicants(
         stmt = stmt.where(Applicant.applied_on >= applied_from)
     if applied_to is not None:
         stmt = stmt.where(Applicant.applied_on <= applied_to)
+    if table_filters is not None:
+        stmt = stmt.where(*table_filters.conditions())
     if rank_by_score and not include_invalid:
         stmt = stmt.where(Applicant.assessment_valid.is_not(False))
     return int(db.scalar(stmt) or 0)
@@ -373,7 +468,7 @@ def active_intake_choices(db: Session, *, tenant_id: UUID) -> list[dict[str, obj
             (Track.tenant_id == CohortTrack.tenant_id) & (Track.id == CohortTrack.track_id),
         )
         .where(Cohort.tenant_id == tenant_id)
-        .where(Cohort.status == "active")
+        .where(Cohort.status == "active", intake_cohort())
         .where(CohortTrack.status == "active")
         .where(Track.status == "active")
         .order_by(Track.name, Cohort.name)
@@ -414,7 +509,7 @@ def _active_intake_track(
         .where(Track.status == "active")
         .where(CohortTrack.cohort_id == cohort_id)
         .where(CohortTrack.status == "active")
-        .where(Cohort.status == "active")
+        .where(Cohort.status == "active", intake_cohort())
     ).first()
 
 

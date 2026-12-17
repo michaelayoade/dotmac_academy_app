@@ -30,6 +30,7 @@ from app.services.email import send_email_detailed
 from app.services.identity import AcademyCurrentAccount
 from app.services.settings_access import require_settings_access
 from app.services.settings_store import effective, set_many
+from app.web.responses import with_notice
 from app.web.templating import templates
 
 router = APIRouter(
@@ -127,7 +128,12 @@ def settings_save(
             "admin/_settings_save_result.html",
             {"request": request, "cfg": _display_config(cfg), "saved": True},
         )
-    return RedirectResponse("/admin/settings", status_code=status.HTTP_303_SEE_OTHER)
+    return with_notice(
+        request,
+        RedirectResponse("/admin/settings", status_code=status.HTTP_303_SEE_OTHER),
+        "/admin/settings",
+        "Settings saved.",
+    )
 
 
 @router.post("/settings/test-email", response_class=HTMLResponse)

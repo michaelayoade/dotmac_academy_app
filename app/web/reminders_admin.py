@@ -17,16 +17,17 @@ from uuid import UUID
 from dotmac_kernel.models import Party, PartyPerson, PartyType
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_tenant
 from app.models.email_outbox import EmailOutbox
 from app.models.reminder import EVENT_KINDS, ReminderLog
 from app.services import reminders as reminders_service
+from app.services.api_identity_reads import ApiPersonView
 from app.services.identity import AcademyCurrentAccount
 from app.services.product_admin_access import require_reminders_admin_access
-from app.web.pagination import pagination_context
+from app.web.sql_tables import export_mode, export_select, filtered_select, page
 from app.web.templating import templates
 
 router = APIRouter(
@@ -42,53 +43,80 @@ def reminders_history(
     q: str | None = Query(None),
     delivery_status: str | None = Query(None, alias="status"),
     event_kind: str | None = Query(None),
-    limit: int = Query(10, ge=1, le=50),
+    limit: int = Query(25, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ) -> HTMLResponse:
     tenant = require_tenant(request)
-    count_stmt = (
-        select(func.count())
+    stmt = (
+        select(ReminderLog, Party.id, Party.email, PartyPerson.first_name, PartyPerson.last_name, EmailOutbox)
         .select_from(ReminderLog)
         .join(
             Party,
             (Party.id == ReminderLog.person_id) & (Party.tenant_id == ReminderLog.tenant_id),
         )
         .join(PartyPerson, PartyPerson.party_id == Party.id)
+        .outerjoin(
+            EmailOutbox,
+            (EmailOutbox.tenant_id == ReminderLog.tenant_id) & (EmailOutbox.idempotency_key == ReminderLog.outbox_key),
+        )
         .where(Party.party_type == PartyType.person)
         .where(ReminderLog.tenant_id == tenant.id)
     )
     if delivery_status:
-        count_stmt = count_stmt.where(ReminderLog.status == delivery_status)
+        stmt = stmt.where(ReminderLog.status == delivery_status)
     if event_kind:
-        count_stmt = count_stmt.where(ReminderLog.event_kind == event_kind)
+        stmt = stmt.where(ReminderLog.event_kind == event_kind)
     if q and (term := q.strip()):
         pattern = f"%{term}%"
-        count_stmt = count_stmt.where(
+        stmt = stmt.where(
             or_(
                 Party.email.ilike(pattern),
                 ReminderLog.title.ilike(pattern),
                 ReminderLog.event_kind.ilike(pattern),
             )
         )
-    total = int(db.scalar(count_stmt) or 0)
-    rows = reminders_service.recent_log(
-        db,
-        tenant_id=tenant.id,
-        limit=limit,
-        offset=offset,
-        status=delivery_status,
-        event_kind=event_kind,
-        search=q,
-    )
-    outbox_keys = [log.outbox_key for log, _person in rows if log.outbox_key]
-    delivery: dict[str, EmailOutbox] = {}
-    if outbox_keys:
-        for outbox in db.scalars(
-            select(EmailOutbox)
-            .where(EmailOutbox.tenant_id == tenant.id)
-            .where(EmailOutbox.idempotency_key.in_(outbox_keys))
-        ).all():
-            delivery[outbox.idempotency_key] = outbox
+    ob = EmailOutbox
+    fields = {
+        "time": ReminderLog.created_at,
+        "recipient": Party.email,
+        "channel": ReminderLog.channel,
+        "template": ReminderLog.event_kind,
+        "reminder": ReminderLog.title,
+        "status": ReminderLog.status,
+        "delivery": case(
+            (ob.sent_at.is_not(None), "Delivered"),
+            (ob.last_error != "", "Retrying"),
+            (ob.id.is_not(None), "Pending in outbox"),
+            (ReminderLog.status != "sent", "Not emailed"),
+        ),
+        "sent": ob.sent_at,
+        "attempts": ob.attempts,
+        "error": ob.last_error,
+    }
+    stmt = stmt.order_by(ReminderLog.created_at.desc(), ReminderLog.id)
+    stmt = filtered_select(request, "reminders", stmt, fields, ReminderLog.id)
+    if export_mode(request, "reminders"):
+        return export_select(
+            db,
+            stmt,
+            fields,
+            [
+                "Time",
+                "Recipient",
+                "Channel",
+                "Template / type",
+                "Reminder",
+                "Status",
+                "Delivery",
+                "Delivered at",
+                "Attempts",
+                "Provider error",
+            ],
+        )
+    stmt, pagination = page(db, stmt, limit, offset)
+    records = db.execute(stmt).all()
+    rows = [(log, ApiPersonView(pid, address, first, last)) for log, pid, address, first, last, _ in records]
+    delivery = {log.outbox_key: outbox for log, *_, outbox in records if outbox is not None}
 
     def reminder_count(status_value: str | None = None) -> int:
         stmt = select(func.count()).select_from(ReminderLog).where(ReminderLog.tenant_id == tenant.id)
@@ -123,7 +151,7 @@ def reminders_history(
                 "queued": reminder_count("queued"),
                 "errors": provider_errors,
             },
-            "pagination": pagination_context(total=total, limit=limit, offset=offset),
+            "pagination": pagination,
         },
     )
 

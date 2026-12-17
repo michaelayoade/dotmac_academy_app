@@ -54,6 +54,7 @@ def bulk_enroll(
     cohort_id: UUID,
     emails,
     track_id: UUID | None = None,
+    student_only: bool = False,
 ) -> dict:
     """Keep normalized legacy per-email outcomes under one genuine operation."""
     with audit_context.bulk_enroll_web_roster(
@@ -67,6 +68,10 @@ def bulk_enroll(
         # One policy snapshot before any track/enrollment DML. Learning retains
         # its own cohort check, intentionally adding one scoped read.
         initial_state = bulk_enrollment_policy(db)
+        if student_only:
+            if not human.actor_is_admin:
+                raise HTTPException(403, "Admin approval is required.")
+            initial_state = learning.BulkEnrollmentInitialState(role_in_cohort="student", status="active")
         pacing_default_open = creation_defaults(db).pacing_default_open
         actor_is_admin = human.actor_is_admin
         try:

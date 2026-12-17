@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content_width %}max-w-5xl{% endblock %}
+{% from "components/academy_table.html" import table_controls, table_pages with context %}
 {% block title %}Grading queue — Dotmac Academy{% endblock %}
 {% block content %}
 <p class="page-eyebrow">Instructor</p>
@@ -7,8 +8,15 @@
 <p class="page-intro">Submissions awaiting a manual score. Enter a score and save to grade.</p>
 
 {% if rows %}
+{% set table_columns = [('activity', 'Activity'), ('student', 'Student'), ('attempt', 'Attempt')] %}
+{% set table_records = [] %}
+{% for r in rows %}
+  {% set _ = table_records.append(((r), (r.activity_title, r.email, r.attempt_no))) %}
+{% endfor %}
+{% set table = data_table('grading', table_columns, table_records) %}
+{{ table_controls(table, current_person) }}
 <div class="card table-frame mt-10" role="region" aria-label="Grading table; scroll horizontally to see all columns and actions" tabindex="0">
-  <table class="data-table">
+  <table id="data-table-{{ table.key }}" class="data-table">
     <thead>
       <tr class="border-b border-sand-300 bg-sand-200/60 text-left text-xs uppercase tracking-wider text-ink-soft">
         <th scope="col" class="p-3.5 font-semibold">Activity</th>
@@ -18,7 +26,7 @@
       </tr>
     </thead>
     <tbody class="divide-y divide-sand-200">
-      {% for r in rows %}
+      {% for r in table.rows %}
       <tr class="align-top transition-colors hover:bg-sand-100" data-submission="{{ r.submission_id }}">
         <td class="p-3.5 font-medium text-ink">{{ r.activity_title }}</td>
         <td class="p-3.5 text-ink">{{ r.email }}</td>
@@ -41,6 +49,7 @@
     </tbody>
   </table>
 </div>
+{{ table_pages(table, 'submissions') }}
 {% else %}
 <div class="card mt-10 p-10 text-center text-ink-soft">Nothing awaiting grading.</div>
 {% endif %}

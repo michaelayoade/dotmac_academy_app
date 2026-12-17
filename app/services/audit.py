@@ -47,7 +47,7 @@ def list_events(
     db: Session,
     *,
     tenant_id: UUID,
-    limit: int = 100,
+    limit: int | None = 100,
     offset: int = 0,
     action: str | None = None,
     actor_person_id: UUID | None = None,
