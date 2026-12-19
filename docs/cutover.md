@@ -33,7 +33,8 @@ fixture acquisition. Missing fixture access, changed bytes or incomplete
 execution fail qualification. See the [README](../README.md) for the trusted
 CI and private fixture requirements.
 
-The deployed composition uses Kernel `0.1.0a108`, Learning `0.1.0a6`, UI
+The accepted evidence below was recorded for Kernel `0.1.0a108`; the current
+source candidate is described under "Remaining work". The accepted composition uses Kernel `0.1.0a108`, Learning `0.1.0a6`, UI
 `0.1.0a9`, delivery-resend `0.1.0a1` and app-sync source
 `e1bfa54e23bd8184c20beb2dc1d9f0938fa336f6`. All three approved acceptance
 areas passed:
@@ -57,12 +58,15 @@ migration, integration or module-adoption debt.
 
 ## Remaining work and authority boundaries
 
-The source candidate now pins verified Kernel `0.1.0a109`; its
-[adoption record](kernel-ui-adoption.md) covers shared UI and the explicit
-Kernel `0031` then Academy `a0011` upgrade checks. Fresh hosted qualification,
-an exact candidate deployment approval and live acceptance remain required.
-The accepted production evidence above remains tied to `d12260b6` and Kernel
-`0.1.0a108`.
+The source candidate now pins verified Kernel `0.1.0a112`; its
+[adoption record](kernel-ui-adoption.md) covers the composed upgrade checks from
+Kernel `0036` with Academy `a0011`, `a0012` or `a0013` to Kernel `0037` and Academy
+`a0013`. Nothing is deployed. Fresh hosted qualification, an exact candidate
+deployment approval and live acceptance remain required. The accepted production
+evidence above remains tied to `d12260b6` and Kernel `0.1.0a108`.
+
+Migration rules: never delete `alembic_version` rows, never stamp, and never run the
+`0037` downgrade (it restores the earlier function definitions).
 
 | Work item | Current status / acceptance still needed |
 | --- | --- |

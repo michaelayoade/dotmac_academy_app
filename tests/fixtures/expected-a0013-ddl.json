@@ -1,0 +1,99 @@
+{
+ "purpose": "Exact expected statement set of `alembic upgrade a0012_activation_definer_pgtemp:a0013_prerequisite_requests --sql` (Academy a0013)",
+ "generation": {
+  "argv": [
+   "alembic",
+   "-c",
+   "alembic.ini",
+   "upgrade",
+   "a0012_activation_definer_pgtemp:a0013_prerequisite_requests",
+   "--sql"
+  ],
+  "env": "dummy unreachable MIGRATION_DATABASE_URL; offline mode opens no connection"
+ },
+ "normaliser": "tests/test_kernel_a111_upgrade.py::split_ddl: drop log lines and `--` comment lines, split on `;` outside quotes and dollar-quoted bodies, collapse whitespace (case kept), drop BEGIN/COMMIT",
+ "source": "written from the migration source, not captured from a run",
+ "widenings": [
+  "a0013: app_user SELECT, INSERT on prerequisite_placements; SELECT, INSERT, UPDATE on prerequisite_requests"
+ ],
+ "expected_ordered": [
+  {
+   "index": 0,
+   "kind": "ddl",
+   "sha256": "50c0f49938d9867062e814efb2b5c0e340e9685554df3920a9588807c61cb240",
+   "normalised": "CREATE TABLE public.prerequisite_placements ( tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, cohort_id uuid NOT NULL, track_id uuid NOT NULL, required_id uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (tenant_id, cohort_id), FOREIGN KEY (tenant_id,cohort_id) REFERENCES mod_learning.cohorts(tenant_id,id) ON DELETE CASCADE, FOREIGN KEY (tenant_id,track_id) REFERENCES mod_learning.tracks(tenant_id,id), FOREIGN KEY (tenant_id,required_id) REFERENCES mod_learning.courses(tenant_id,id) )"
+  },
+  {
+   "index": 1,
+   "kind": "ddl",
+   "sha256": "2783df96c4b23f09f4b504031d4d45603fd377d8d14110ed7cf4e6a471173da2",
+   "normalised": "ALTER TABLE public.prerequisite_placements ENABLE ROW LEVEL SECURITY"
+  },
+  {
+   "index": 2,
+   "kind": "ddl",
+   "sha256": "80a821597fc1177c4cdb56cc0a6be56ecce76c5dfbc6336bce363f6081711449",
+   "normalised": "ALTER TABLE public.prerequisite_placements FORCE ROW LEVEL SECURITY"
+  },
+  {
+   "index": 3,
+   "kind": "ddl",
+   "sha256": "c5f3f9a4f5874f222ab7ae7c7804f8fa388af5c33c06a7692c2b08423d9d7e67",
+   "normalised": "CREATE POLICY placement_tenant ON public.prerequisite_placements USING (tenant_id = public.app_current_tenant_id()) WITH CHECK (tenant_id = public.app_current_tenant_id())"
+  },
+  {
+   "index": 4,
+   "kind": "ddl",
+   "sha256": "2d840fcc49af55b915de125f73757dfab9baa37b14362e4403b160fd62801260",
+   "normalised": "GRANT SELECT, INSERT ON public.prerequisite_placements TO app_user"
+  },
+  {
+   "index": 5,
+   "kind": "ddl",
+   "sha256": "def0dd500f28c3d99606a36f6e8430bfb975230b04ce8bbc52d8e02d214cdaed",
+   "normalised": "CREATE INDEX prerequisite_course ON public.prerequisite_placements (tenant_id, required_id, created_at DESC)"
+  },
+  {
+   "index": 6,
+   "kind": "ddl",
+   "sha256": "e0ed9ae3ec523eb8762334e7d7df873ec5d1e73cafdeb8ff72b4649c7217d031",
+   "normalised": "CREATE TABLE public.prerequisite_requests ( id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, person_id uuid NOT NULL, source_id uuid NOT NULL, required_id uuid NOT NULL CHECK (required_id <> source_id), status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')), requested_at timestamptz NOT NULL DEFAULT clock_timestamp(), reviewed_by uuid, reviewed_at timestamptz, rejection_reason varchar(500), cohort_id uuid, track_id uuid, FOREIGN KEY (tenant_id, person_id) REFERENCES parties(tenant_id,id) ON DELETE CASCADE, FOREIGN KEY (tenant_id, reviewed_by) REFERENCES parties(tenant_id,id), FOREIGN KEY (tenant_id, source_id) REFERENCES mod_learning.courses(tenant_id,id) ON DELETE CASCADE, FOREIGN KEY (tenant_id, required_id) REFERENCES mod_learning.courses(tenant_id,id) ON DELETE CASCADE, CHECK ((status = 'pending') = (reviewed_at IS NULL)), CHECK ((status = 'pending') = (reviewed_by IS NULL)) )"
+  },
+  {
+   "index": 7,
+   "kind": "ddl",
+   "sha256": "3dcb4d3222db27d0a34cb4a39a01989760fa8fa1b6652909c43aadfe9101206e",
+   "normalised": "CREATE UNIQUE INDEX prerequisite_pending ON public.prerequisite_requests (tenant_id,person_id,required_id) WHERE status = 'pending'"
+  },
+  {
+   "index": 8,
+   "kind": "ddl",
+   "sha256": "8618b6bc87f8e9a6659e73c864dcc895e43b3fa9f84a076e200cdcb031107199",
+   "normalised": "ALTER TABLE public.prerequisite_requests ENABLE ROW LEVEL SECURITY"
+  },
+  {
+   "index": 9,
+   "kind": "ddl",
+   "sha256": "b1a947544807ddb6a950a5644d471779ec120256f945edaf3d8e046da4b920dc",
+   "normalised": "ALTER TABLE public.prerequisite_requests FORCE ROW LEVEL SECURITY"
+  },
+  {
+   "index": 10,
+   "kind": "ddl",
+   "sha256": "e26196b3decf032eb99073b50a0a4c0518a8e46f592b87f398f67cb350c060a2",
+   "normalised": "CREATE POLICY prerequisite_tenant ON public.prerequisite_requests USING (tenant_id = public.app_current_tenant_id()) WITH CHECK (tenant_id = public.app_current_tenant_id())"
+  },
+  {
+   "index": 11,
+   "kind": "ddl",
+   "sha256": "c7a58092a077d3a36eaace0fe6f583b650ea60ae08b3e4fb2bcbdbef7d0422b8",
+   "normalised": "GRANT SELECT, INSERT, UPDATE ON public.prerequisite_requests TO app_user"
+  },
+  {
+   "index": 12,
+   "kind": "bookkeeping",
+   "sha256": "e40b838df969f7c6aa0779219775eb4e80c8154de112556648d62d7f39f6ba36",
+   "normalised": "UPDATE alembic_version SET version_num='a0013_prerequisite_requests' WHERE alembic_version.version_num = 'a0012_activation_definer_pgtemp'"
+  }
+ ]
+}

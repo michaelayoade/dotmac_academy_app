@@ -511,6 +511,35 @@ else:
         """Control: the harness sees the real catalogue, so the refusals below are the drift's."""
         _catalog(owner_catalogue_connection)
 
+    def test_kernel_0037_tenant_helper_is_accepted_and_the_pre_0037_body_is_refused(owner_catalogue_connection):
+        """T8: the helper written by kernel 0037 passes; putting back the pre-0037 body is refused."""
+        source = owner_catalogue_connection.scalar(
+            text(
+                "SELECT p.prosrc FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
+                "WHERE n.nspname = 'public' AND p.proname = 'app_current_tenant_id' AND p.pronargs = 0"
+            )
+        )
+        assert "pg_catalog.current_setting" in source and "::pg_catalog.uuid" in source
+        _catalog(owner_catalogue_connection)
+        owner_catalogue_connection.execute(
+            text(
+                """
+                CREATE OR REPLACE FUNCTION public.app_current_tenant_id()
+                RETURNS uuid LANGUAGE plpgsql STABLE
+                AS $$
+                BEGIN
+                    RETURN NULLIF(current_setting('app.current_tenant', true), '')::uuid;
+                EXCEPTION
+                    WHEN invalid_text_representation THEN
+                        RETURN NULL;
+                END;
+                $$
+                """
+            )
+        )
+        with pytest.raises(CredentialAssignmentError, match="bootstrap product tenant helper refused"):
+            _catalog(owner_catalogue_connection)
+
     @pytest.mark.parametrize(
         "statement",
         [

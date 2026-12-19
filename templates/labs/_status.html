@@ -23,8 +23,8 @@
     <p class="mt-1 text-xs text-ink-soft">
       {% if instance.started_at %}Started {{ instance.started_at | elapsed }} &middot; {% endif %}Last updated {{ instance.updated_at | elapsed }} ({{ (instance.updated_at | localtime).strftime('%H:%M') }} {{ academy_tz_label }}). This page updates automatically.
     </p>
-    <div hx-get="/labs/instances/{{ instance.id }}/status"
-         hx-trigger="load delay:2s"
+    <div data-lab-poll hx-get="/labs/instances/{{ instance.id }}/status"
+         hx-trigger="load delay:2s, lab-poll-retry"
          hx-target="#lab-state" hx-swap="innerHTML"></div>
   {% elif instance.status == "active" %}
     <div class="flex items-center gap-2.5">

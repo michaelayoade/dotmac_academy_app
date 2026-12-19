@@ -14,7 +14,7 @@ See [cutover status and remaining work](docs/cutover.md).
 
 Source candidate composition (hosted qualification and deployment pending):
 
-- `dotmac-kernel` 0.1.0a109 — tenancy, identity, authorization, sessions,
+- `dotmac-kernel` 0.1.0a112 — tenancy, identity, authorization, sessions,
   settings, audit, application construction (`create_app`).
 - `dotmac-learning` 0.1.0a6 — the learning domain and its `mod_learning`
   storage (`lr` lineage through `lr_0012`); SQL is the sole
@@ -31,8 +31,15 @@ Source candidate composition (hosted qualification and deployment pending):
   is consumed, never reimplemented.
 
 The last accepted production composition remains Kernel `0.1.0a108`.
-The [a109 adoption record](docs/kernel-ui-adoption.md) identifies the verified
-artifact, shared UI changes and explicit composed-upgrade qualification.
+Kernel `0.1.0a112` is the current source candidate and is not deployed; hosted CI
+qualification comes first. The [adoption record](docs/kernel-ui-adoption.md)
+identifies the verified artifacts, the composed-upgrade checks and the migration
+rules below.
+
+Migration rules for the a112 candidate: never delete `alembic_version` rows, never
+stamp, and never run the `0037` downgrade (it restores the earlier function
+definitions). The expected heads after `upgrade heads` are
+`0037_definer_search_path_pg_temp` and `a0013_prerequisite_requests`.
 
 Genesis uses the kernel and Learning module lineages. The historical V6
 transform-to-fit transfer and downtime flip are complete; a second import or

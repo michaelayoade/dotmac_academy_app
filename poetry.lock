@@ -434,14 +434,14 @@ reference = "forgejo"
 
 [[package]]
 name = "dotmac-kernel"
-version = "0.1.0a111"
+version = "0.1.0a112"
 description = "DotMac platform kernel — multi-tenant FastAPI foundation (config, RLS db, identity/tenancy models, security, platform auth, middleware, settings, features registry, audit)"
 optional = false
 python-versions = ">=3.11,<3.14"
 groups = ["main"]
 files = [
-    {file = "dotmac_kernel-0.1.0a111-py3-none-any.whl", hash = "sha256:ebd31f98384ca9c2b2964a3d9f94cf076baa45e4c8ed7dc27d178f0e12ceedc2"},
-    {file = "dotmac_kernel-0.1.0a111.tar.gz", hash = "sha256:6ac2055e096d09c6cde510926d4b1eb13ba57c33e3f428d48422013828722180"},
+    {file = "dotmac_kernel-0.1.0a112-py3-none-any.whl", hash = "sha256:7d909cf4047edbb06b549e0e68628ca5efe7012615e0325377a0168b67fbf1d3"},
+    {file = "dotmac_kernel-0.1.0a112.tar.gz", hash = "sha256:42b8ff769042a4606ef10dd70881a49449e7337aac4f24a9c099a1329b1f816e"},
 ]
 
 [package.dependencies]
@@ -2804,4 +2804,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<3.14"
-content-hash = "80418238a3e4622a5045bfa0ced351eaf90ad229eabb337cd52b8489b9413dfc"
+content-hash = "84209d076a9d2ebe68f91baa7d09fd0331c812a8731f0c2d534c953b3281fd35"

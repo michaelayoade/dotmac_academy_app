@@ -1,7 +1,7 @@
 {% if operation.state in ("queued", "claimed") %}
-<div class="card p-5"
+<div class="card p-5" data-lab-poll
      hx-get="/labs/operations/{{ operation.id }}"
-     hx-trigger="load delay:2s"
+     hx-trigger="load delay:2s, lab-poll-retry"
      hx-target="{{ '#lab-checks' if operation.kind == 'check' else '#lab-state' }}" hx-swap="innerHTML">
   <p class="text-sm font-medium text-ink">
     {% if operation.kind == "check" %}{{ "Running checks" if operation.state == "claimed" else "Waiting to run checks" }}
