@@ -1,0 +1,127 @@
+{
+ "purpose": "Exact expected statement set of `alembic upgrade 0036_typed_claim_grant:0037_definer_search_path_pg_temp --sql` (kernel 0.1.0a112, Academy composition)",
+ "generation": {
+  "argv": [
+   "alembic",
+   "-c",
+   "alembic.ini",
+   "upgrade",
+   "0036_typed_claim_grant:0037_definer_search_path_pg_temp",
+   "--sql"
+  ],
+  "env": "dummy unreachable MIGRATION_DATABASE_URL; offline mode opens no connection"
+ },
+ "normaliser": "tests/test_kernel_a111_upgrade.py::split_ddl: drop log lines and `--` comment lines, split on `;` outside quotes and dollar-quoted bodies, collapse whitespace (case kept), drop BEGIN/COMMIT",
+ "source": "written from the migration source, not captured from a run",
+ "widenings": [],
+ "expected_ordered": [
+  {
+   "index": 0,
+   "kind": "ddl",
+   "sha256": "d3a075a92d0b5fd59244fd8b9616ade908fa4616c991fb0f55a4c56ee60416ff",
+   "normalised": "CREATE OR REPLACE FUNCTION public.claim_outbox_batch( p_worker pg_catalog.text, p_batch pg_catalog.int4, p_stale_seconds pg_catalog.int4) RETURNS SETOF public.outbox_events LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$ UPDATE public.outbox_events SET status = 'claimed', leased_by = p_worker, leased_at = pg_catalog.now() WHERE id IN ( SELECT id FROM public.outbox_events WHERE ((status = 'pending' AND available_at <= pg_catalog.now()) OR (status = 'claimed' AND leased_at < pg_catalog.now() - pg_catalog.make_interval(secs => p_stale_seconds))) ORDER BY available_at FOR UPDATE SKIP LOCKED LIMIT p_batch ) RETURNING *; $fn$"
+  },
+  {
+   "index": 1,
+   "kind": "ddl",
+   "sha256": "f881d694f89718386aa945fe342f0fa461d439a600528bb2c7167b003d07ea24",
+   "normalised": "CREATE OR REPLACE FUNCTION public.settle_outbox_event( p_id pg_catalog.uuid, p_worker pg_catalog.text, p_status pg_catalog.text, p_available_at pg_catalog.timestamptz, p_attempts pg_catalog.int4, p_last_error pg_catalog.text) RETURNS pg_catalog.bool LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$ DECLARE n pg_catalog.int4; BEGIN UPDATE public.outbox_events SET status = p_status, attempts = p_attempts, last_error = p_last_error, available_at = COALESCE(p_available_at, available_at), sent_at = CASE WHEN p_status = 'sent' THEN pg_catalog.now() ELSE sent_at END, leased_by = CASE WHEN p_status IN ('sent', 'dead') THEN NULL ELSE leased_by END, leased_at = CASE WHEN p_status IN ('sent', 'dead') THEN NULL ELSE leased_at END WHERE id = p_id AND leased_by = p_worker AND status = 'claimed'; GET DIAGNOSTICS n = ROW_COUNT; RETURN n = 1; END $fn$"
+  },
+  {
+   "index": 2,
+   "kind": "ddl",
+   "sha256": "e4fc168c697996199e6c471023cbc7032fc0e209f6c4dd561d7fc866aa2331a5",
+   "normalised": "CREATE OR REPLACE FUNCTION public.claim_outbox_batch_by_type( p_worker pg_catalog.text, p_batch pg_catalog.int4, p_stale_seconds pg_catalog.int4, p_event_types pg_catalog.text[]) RETURNS SETOF public.outbox_events LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$ UPDATE public.outbox_events SET status = 'claimed', leased_by = p_worker, leased_at = pg_catalog.now() WHERE id IN ( SELECT id FROM public.outbox_events WHERE event_type = ANY (p_event_types) AND ((status = 'pending' AND available_at <= pg_catalog.now()) OR (status = 'claimed' AND leased_at < pg_catalog.now() - pg_catalog.make_interval(secs => p_stale_seconds))) ORDER BY available_at FOR UPDATE SKIP LOCKED LIMIT p_batch ) RETURNING *; $fn$"
+  },
+  {
+   "index": 3,
+   "kind": "ddl",
+   "sha256": "497a1ef6a1bf304f0de27b8e94224367987004b751967ff37d2ed76b31f650b6",
+   "normalised": "CREATE OR REPLACE FUNCTION public.claim_platform_outbox_batch( p_worker pg_catalog.text, p_batch pg_catalog.int4, p_stale_seconds pg_catalog.int4) RETURNS SETOF public.platform_outbox_events LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$ UPDATE public.platform_outbox_events SET status = 'claimed', leased_by = p_worker, leased_at = pg_catalog.now() WHERE id IN ( SELECT id FROM public.platform_outbox_events WHERE ((status = 'pending' AND available_at <= pg_catalog.now()) OR (status = 'claimed' AND leased_at < pg_catalog.now() - pg_catalog.make_interval(secs => p_stale_seconds))) ORDER BY available_at FOR UPDATE SKIP LOCKED LIMIT p_batch ) RETURNING *; $fn$"
+  },
+  {
+   "index": 4,
+   "kind": "ddl",
+   "sha256": "2b38c1d0e3d1734ba8a252687e7def4aea65b44e948012f6e58b109566d648e3",
+   "normalised": "CREATE OR REPLACE FUNCTION public.settle_platform_outbox_event( p_id pg_catalog.uuid, p_worker pg_catalog.text, p_status pg_catalog.text, p_available_at pg_catalog.timestamptz, p_attempts pg_catalog.int4, p_last_error pg_catalog.text) RETURNS pg_catalog.bool LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$ DECLARE n pg_catalog.int4; BEGIN UPDATE public.platform_outbox_events SET status = p_status, attempts = p_attempts, last_error = p_last_error, available_at = COALESCE(p_available_at, available_at), sent_at = CASE WHEN p_status = 'sent' THEN pg_catalog.now() ELSE sent_at END, leased_by = CASE WHEN p_status IN ('sent', 'dead') THEN NULL ELSE leased_by END, leased_at = CASE WHEN p_status IN ('sent', 'dead') THEN NULL ELSE leased_at END WHERE id = p_id AND leased_by = p_worker AND status = 'claimed'; GET DIAGNOSTICS n = ROW_COUNT; RETURN n = 1; END $fn$"
+  },
+  {
+   "index": 5,
+   "kind": "ddl",
+   "sha256": "9d565ab7e9902c003cb61cb703745ac8bbbd61645c41a2d905e7ccadd06fb4a3",
+   "normalised": "CREATE OR REPLACE FUNCTION public.app_current_tenant_id() RETURNS pg_catalog.uuid LANGUAGE plpgsql STABLE AS $$ BEGIN RETURN NULLIF(pg_catalog.current_setting('app.current_tenant', true), '') ::pg_catalog.uuid; EXCEPTION WHEN invalid_text_representation THEN RETURN NULL; END; $$"
+  },
+  {
+   "index": 6,
+   "kind": "ddl",
+   "sha256": "2f500c5c2e7f65295a263a9241b5b520ceb954db8ce1431bff70a994b3907de6",
+   "normalised": "ALTER FUNCTION public.claim_outbox_batch(text, integer, integer) OWNER TO app_admin"
+  },
+  {
+   "index": 7,
+   "kind": "ddl",
+   "sha256": "7668b4db260883dc25a439cf35a384d9e54ba2eda8ecf9c8bd9d1b9a44b48ccd",
+   "normalised": "REVOKE ALL ON FUNCTION public.claim_outbox_batch(text, integer, integer) FROM PUBLIC"
+  },
+  {
+   "index": 8,
+   "kind": "ddl",
+   "sha256": "ad0176ae30d9e5b51973ed58e97f884b85c3b7cc94e55bf76383390e260d1c32",
+   "normalised": "ALTER FUNCTION public.settle_outbox_event(uuid, text, text, timestamptz, integer, text) OWNER TO app_admin"
+  },
+  {
+   "index": 9,
+   "kind": "ddl",
+   "sha256": "bcdab1be89746f905ed7efdfe20e03be0be68a84cd7ad604aba02ec8c901712e",
+   "normalised": "REVOKE ALL ON FUNCTION public.settle_outbox_event(uuid, text, text, timestamptz, integer, text) FROM PUBLIC"
+  },
+  {
+   "index": 10,
+   "kind": "ddl",
+   "sha256": "420bd8dcf39bc585a95c173ef632d545a9e59324a0ad4f629b234fc0dc7a9db6",
+   "normalised": "ALTER FUNCTION public.claim_outbox_batch_by_type(text, integer, integer, text[]) OWNER TO app_admin"
+  },
+  {
+   "index": 11,
+   "kind": "ddl",
+   "sha256": "27b1f1e801c8e4152c6f76774ec2984e421d4d9ca3a87673c3955519cc55509f",
+   "normalised": "REVOKE ALL ON FUNCTION public.claim_outbox_batch_by_type(text, integer, integer, text[]) FROM PUBLIC"
+  },
+  {
+   "index": 12,
+   "kind": "ddl",
+   "sha256": "6416c377299407be73ba2afde6c1bbb200fa0b96c03cff61e8aa2db4a35bb1e6",
+   "normalised": "ALTER FUNCTION public.claim_platform_outbox_batch(text, integer, integer) OWNER TO app_admin"
+  },
+  {
+   "index": 13,
+   "kind": "ddl",
+   "sha256": "6d1bc981c6fdd66a980507b53bc322e996b2cc24cc92d9cba8c2c83113c3821f",
+   "normalised": "REVOKE ALL ON FUNCTION public.claim_platform_outbox_batch(text, integer, integer) FROM PUBLIC"
+  },
+  {
+   "index": 14,
+   "kind": "ddl",
+   "sha256": "1a887f4d8e873a7d6819e8044ad54fb608c3842380e74452aaba39117397386f",
+   "normalised": "ALTER FUNCTION public.settle_platform_outbox_event(uuid, text, text, timestamptz, integer, text) OWNER TO app_admin"
+  },
+  {
+   "index": 15,
+   "kind": "ddl",
+   "sha256": "bd9096e6672605e9617112fc25a85e02fe6619cfa43bcc3632c65a42f112ae63",
+   "normalised": "REVOKE ALL ON FUNCTION public.settle_platform_outbox_event(uuid, text, text, timestamptz, integer, text) FROM PUBLIC"
+  },
+  {
+   "index": 16,
+   "kind": "ddl",
+   "sha256": "5081d53a16354f9f247c008fb41903f7860083a95784283a931197b8eddeef94",
+   "normalised": "ALTER FUNCTION public.communication_dispatches_guard() SET search_path = pg_catalog, pg_temp"
+  },
+  {
+   "index": 17,
+   "kind": "bookkeeping",
+   "sha256": "a32cc39cbc8f48ee5db0f8e2a231f5494d96092f6f7180981edfb30cc7c2be4d",
+   "normalised": "UPDATE alembic_version SET version_num='0037_definer_search_path_pg_temp' WHERE alembic_version.version_num = '0036_typed_claim_grant'"
+  }
+ ]
+}

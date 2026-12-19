@@ -1,3 +1,28 @@
+# Kernel 0.1.0a112 candidate
+
+This source candidate pins `dotmac-kernel` `0.1.0a112` (source
+`48a905cbf1f011c89b7e74f2d2f3210851701a4e`; wheel SHA256
+`7d909cf4047edbb06b549e0e68628ca5efe7012615e0325377a0168b67fbf1d3`, sdist SHA256
+`42b8ff769042a4606ef10dd70881a49449e7337aac4f24a9c099a1329b1f816e`). It is a
+candidate: nothing is deployed, and hosted CI is the qualification.
+
+- Kernel migration `0037_definer_search_path_pg_temp` pins the relay functions and the
+  dispatch guard to `pg_catalog, pg_temp`; the `outbox_relay.v1` binding in
+  `app/migration_bindings.py` now names it.
+- Offline tenant bootstrap expects exactly the `app_current_tenant_id()` body written by `0037`.
+- Request limits now group by route.
+  Lab status and operation polling retries after a refused or failed poll
+  (`static/lab-poll.js`, honouring `Retry-After`, 2 s minimum, 60 s maximum, small random spread).
+- `tests/test_kernel_a112_upgrade.py` upgrades databases at Kernel `0036` with Academy `a0011`, `a0012`
+  and `a0013` to the expected heads (`0037_definer_search_path_pg_temp`,
+  `a0013_prerequisite_requests`), checks the catalogue, the migration graph, a lock-timeout rerun,
+  and the offline SQL against `tests/fixtures/expected-0037-ddl.json` and `expected-a0013-ddl.json`.
+
+Never delete `alembic_version` rows, never stamp, and never run the `0037` downgrade (it restores the
+earlier function definitions).
+
+The earlier a109 adoption record follows.
+
 # Kernel 0.1.0a109 UI adoption
 
 This branch integrates Academy main `7ef72b3d1c23a5bf4d3268a6cf21a3d46673db46`,

@@ -69,19 +69,19 @@ ASSEMBLY_PREREQUISITE_BINDINGS: Final[tuple[PrerequisiteBinding, ...]] = (
         provider_revision="0018_idempotency_one_owner",
         provider_owner="kernel",
     ),
-    # The relay is assembled across THREE kernel revisions and the binding names
-    # the last of them, for the same reason the ledger names `0018` rather than
-    # the lineage root: `0008` created `outbox_events`, `0011` added the lease
-    # columns, the reclaim index, the `outbox_dispatcher` role and the tenant
-    # SECURITY DEFINER pair, and `0012` added the entire platform peer — table,
-    # indexes, `platform_outbox_dispatcher` and its own function pair. Only
-    # after `0012` is the effect whole. Bound to `0011`, a database stopped
-    # there would pass the order canary with no platform plane at all, which is
-    # precisely the half `verify_outbox_relay` would then refuse — loudly, but
-    # one layer later than it should.
+    # The relay is assembled across several kernel revisions and the binding
+    # names the last of them, for the same reason the ledger names `0018` rather
+    # than the lineage root: `0008` created `outbox_events`, `0011` added the
+    # lease columns, the reclaim index, the `outbox_dispatcher` role and the
+    # tenant SECURITY DEFINER pair, `0012` added the platform peer, and `0037`
+    # pins every one of those SECURITY DEFINER functions to
+    # `search_path = pg_catalog, pg_temp`. The relay verifier requires that pin
+    # from a112, so the effect is whole only after `0037`. Bound to an earlier
+    # revision, a database stopped there would pass the order canary while the
+    # verifier would refuse it one layer later.
     PrerequisiteBinding(
         prerequisite=OUTBOX_RELAY_V1.name,
-        provider_revision="0012_platform_outbox",
+        provider_revision="0037_definer_search_path_pg_temp",
         provider_owner="kernel",
     ),
     # Kernel `0009` created `platform_audit_events`, but that historical shape

@@ -7,6 +7,10 @@
     "kernel": "0.1.0a108",
     "live_acceptance_receipt_sha256": "77a1c92de14230717b3f31986ae0772eb5b373294684c1fc5dac2955045e75dd"
   },
+  "source_candidate": {
+    "kernel": "0.1.0a112",
+    "status": "source candidate, not deployed; hosted CI qualification pending"
+  },
   "items": [
     {
       "id": "admissions-live-proof",

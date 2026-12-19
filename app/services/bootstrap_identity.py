@@ -215,8 +215,11 @@ def _catalog(connection):
         WHERE n.nspname='public' AND p.proname='app_current_tenant_id' AND p.pronargs=0
     """)
     ).one()
+    # Exactly the body written by kernel 0037. `_expression` does not strip
+    # `pg_catalog.`, and the pre-0037 body is deliberately not accepted.
     expected_body = (
-        "BEGIN RETURN NULLIF(current_setting('app.current_tenant', true), '')::uuid; "
+        "BEGIN RETURN NULLIF(pg_catalog.current_setting('app.current_tenant', true), '')"
+        "::pg_catalog.uuid; "
         "EXCEPTION WHEN invalid_text_representation THEN RETURN NULL; END;"
     )
     if (helper[2], helper[3], helper[4], helper[5], helper[7], helper[8]) != (
