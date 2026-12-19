@@ -364,7 +364,7 @@ def _catalogue_snapshot(conn) -> dict:
 
 
 def _assert_old_state(conn) -> None:
-    """The starting state really has the pre-0037 weakness, so a pass cannot come from an already fixed database."""
+    """The starting state really has the pre-0037 definitions, so a pass cannot come from an already updated database."""
     for sig in RELAY_SIGS:
         config = _function(conn, sig)["config"]
         assert config is not None and "pg_temp" not in " ".join(config), (sig, config)
@@ -538,7 +538,7 @@ def test_t6_offline_sql_equals_the_committed_fixture(fixture, start, end):
 def test_t7_dispatcher_roles_claim_and_settle_after_the_upgrade(monkeypatch):
     with _disposable_database() as db:
         _build_state(db, monkeypatch, "a0011")
-        _seed(db)
+        ids = _seed(db)
         _migrate(db, monkeypatch, "heads")
         engine = create_engine(_url_for(db.superuser, db.name))
         try:
@@ -586,12 +586,35 @@ def test_t7_dispatcher_roles_claim_and_settle_after_the_upgrade(monkeypatch):
                         {"id": first},
                     )
                     assert status == "sent"
+            # By-type claim: two fresh pending events of different types; only the requested type is returned.
+            wanted, other = uuid4(), uuid4()
+            with db.admin.begin() as conn:
+                _scoped(conn, ids["tenant"])
+                for event_id, event_type in ((wanted, "seed.event"), (other, "other.event")):
+                    conn.execute(
+                        text(
+                            "INSERT INTO public.outbox_events (id, tenant_id, event_type, payload, status) "
+                            "VALUES (:id, :tenant, :type, '{}', 'pending')"
+                        ),
+                        {"id": event_id, "tenant": ids["tenant"], "type": event_type},
+                    )
             with engine.begin() as conn:
                 conn.execute(text("SET LOCAL ROLE outbox_dispatcher"))
                 typed = conn.execute(
-                    text("SELECT id FROM public.claim_outbox_batch_by_type('worker-3', 10, 60, ARRAY['seed.event'])")
+                    text(
+                        "SELECT id, event_type FROM "
+                        "public.claim_outbox_batch_by_type('worker-3', 10, 60, ARRAY['seed.event'])"
+                    )
                 ).all()
-                assert isinstance(typed, list)
+            assert [(row.id, row.event_type) for row in typed] == [(wanted, "seed.event")]
+            with engine.begin() as conn:
+                state = dict(
+                    conn.execute(
+                        text("SELECT id, status FROM public.outbox_events WHERE id = ANY(:ids)"),
+                        {"ids": [wanted, other]},
+                    ).all()
+                )
+            assert state == {wanted: "claimed", other: "pending"}
         finally:
             engine.dispose()
 
@@ -601,13 +624,13 @@ def test_t7_dispatcher_roles_claim_and_settle_after_the_upgrade(monkeypatch):
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def _limiter_key(app, path: str) -> str:
+def _limiter_key(app, path: str, method: str = "GET") -> str:
     from dotmac_kernel.middleware.rate_limit import _rate_limit_key  # the limiter's own key function
     from starlette.requests import Request
 
     scope = {
         "type": "http",
-        "method": "GET",
+        "method": method,
         "path": path,
         "raw_path": path.encode(),
         "query_string": b"",
@@ -621,31 +644,95 @@ def _limiter_key(app, path: str) -> str:
     return _rate_limit_key(Request(scope))
 
 
-def test_t9_limiter_groups_by_route_template():
-    from fastapi import FastAPI
+def test_t9_limiter_groups_routes_mounted_with_include_router_by_template():
+    """Routes added with ``include_router`` (how Academy's routes are mounted) are bucketed by template.
 
-    app = FastAPI()
+    A route declared directly on the app carries its own path, so it would pass on any kernel. The entry
+    FastAPI 0.140 puts in ``app.routes`` for an included router has no path of its own, which is the case the
+    limiter has to resolve through the effective routes.
+    """
+    from fastapi import APIRouter, FastAPI
 
-    @app.get("/labs/instances/{instance_id}/status")
+    router = APIRouter()
+
+    @router.get("/labs/instances/{instance_id}/status")
     def status(instance_id: str):
         return {}
 
-    @app.get("/labs/operations/{operation_id}")
+    @router.get("/labs/operations/{operation_id}")
     def operation(operation_id: str):
         return {}
 
-    @app.get("/login")
+    @router.get("/login")
     def login():
         return {}
+
+    app = FastAPI()
+    app.include_router(router)
+    served = {"/labs/instances/{instance_id}/status", "/labs/operations/{operation_id}", "/login"}
+    included = [r for r in app.routes if callable(getattr(r, "effective_route_contexts", None))]
+    assert included, "include_router must leave an included-router entry in app.routes"
+    assert all(not getattr(r, "path", None) for r in included)
+    assert not [r for r in app.routes if getattr(r, "path", None) in served]
 
     a = _limiter_key(app, f"/labs/instances/{uuid4()}/status")
     b = _limiter_key(app, f"/labs/instances/{uuid4()}/status")
     other = _limiter_key(app, f"/labs/operations/{uuid4()}")
     assert a == b  # two ids on one route share a count
     assert a != other  # different routes do not
+    assert a.endswith(":/labs/instances/{instance_id}/status")
     assert _limiter_key(app, "/login") == _limiter_key(app, "/login")  # a fixed path is unchanged
     assert _limiter_key(app, "/login").endswith(":/login")
-    assert a.endswith(":/labs/instances/{instance_id}/status")
+
+
+_REAL_APP_KEYS = """
+import json
+
+from dotmac_kernel.middleware.rate_limit import _rate_limit_key
+from starlette.requests import Request
+
+from app.main import app
+
+
+def key(path, method="GET"):
+    scope = {
+        "type": "http", "method": method, "path": path, "raw_path": path.encode(), "query_string": b"",
+        "headers": [], "client": ("192.0.2.10", 50000), "server": ("testserver", 80), "scheme": "http",
+        "root_path": "", "app": app,
+    }
+    return _rate_limit_key(Request(scope))
+
+
+ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"]
+out = {
+    "status": [key(f"/labs/instances/{i}/status") for i in ids],
+    "operation": [key(f"/labs/operations/{i}") for i in ids],
+    "console": [key(f"/labs/instances/{i}/console/{n}") for i, n in zip(ids, ("r1", "r2"), strict=True)],
+    "webfig": [key(f"/labs/instances/{i}/console/r1/{s}") for i, s in zip(ids, ("a/b.js", "c"), strict=True)],
+    "login": [key("/auth/login", "POST"), key("/auth/login", "POST")],
+}
+print("KEYS-JSON" + json.dumps(out))
+"""
+
+
+def test_t9_real_composed_app_groups_lab_routes_by_template():
+    from tests.test_production_boot import _run
+
+    result = _run(_REAL_APP_KEYS)
+    assert result.returncode == 0, result.stderr[-2000:]
+    line = next(ln for ln in result.stdout.splitlines() if ln.startswith("KEYS-JSON"))
+    keys = json.loads(line[len("KEYS-JSON") :])
+    for name, template in (
+        ("status", ":/labs/instances/{instance_id}/status"),
+        ("operation", ":/labs/operations/{operation_id}"),
+        ("console", ":/labs/instances/{instance_id}/console/{node}"),
+        ("webfig", ":/labs/instances/{instance_id}/console/{node}/{subpath:path}"),
+    ):
+        first, second = keys[name]
+        assert first == second, f"{name}: two ids must share one count"
+        assert first.endswith(template), (name, first)
+    assert len({keys[name][0] for name in ("status", "operation", "console", "webfig")}) == 4  # distinct routes
+    assert keys["login"][0] == keys["login"][1] and keys["login"][0].endswith(":/auth/login")
 
 
 # --------------------------------------------------------------------------------------------------------------------
